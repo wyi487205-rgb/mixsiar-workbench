@@ -1,0 +1,15 @@
+{
+  "name": "mixsiar-univer-workbench",
+  "version": "0.2.1",
+  "description": "MixSIAR 稳定同位素混合模型桌面工作台",
+  "productName": "MixSIAR Workbench",
+  "main": "desktop/main.mjs",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node server/index.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "desktop:stage": "node scripts/stage-desktop.mjs"
+  }
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+release/
+desktop-stage/
+r/library/
+vendor/univer/assets/*.js
+vendor/univer/assets/*.css
+*.log
+.DS_Store

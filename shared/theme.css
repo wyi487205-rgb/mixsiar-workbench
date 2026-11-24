@@ -1,0 +1,29 @@
+:root {
+  font-family: 'Segoe UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  font-size: 14px;
+  font-synthesis: none;
+  color: var(--text);
+  background: var(--canvas);
+  --teal: #146458;
+  --ink: #173f3b;
+  --text: #293f3b;
+  --muted: #526b62;
+  --border: #d8e2dc;
+  --surface: #fff;
+  --canvas: #f3f6f3;
+  --soft: #edf3ef;
+  --success: #246548;
+  --warning: #805b16;
+  --danger: #9b3f32;
+  --focus: #247c69;
+  --radius: 10px;
+  --control-radius: 6px;
+}
+::selection { background: #c7e6d9; color: var(--ink); }
+input { caret-color: var(--teal); }
+.skip-link { position: fixed; top: 8px; left: 16px; z-index: 10000; padding: 10px 16px; background: var(--ink); color: white; border-radius: var(--control-radius); transform: translateY(-160%); }
+.skip-link:focus { transform: translateY(0); }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, [tabindex='0']:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
