@@ -72,7 +72,7 @@ export function groupArtifacts(artifacts = [], isotopes = []) {
       continue;
     }
     if (file === 'isospace.pdf') {
-      const isoName = isotopes[0] ?? '单同位素';
+      const isoName = isotopes.length ? isotopes.join(' × ') : '同位素空间';
       groups.plots.push({ file, label: `同位素空间 PDF (${isoName})` });
       continue;
     }
@@ -109,8 +109,10 @@ export function renderPosteriorForestSvg(summary = [], escapeHtml = (v) => Strin
 
   const rowsHtml = summary
     .map((row, idx) => {
-      const code = `S${String(idx + 1).padStart(3, '0')}`;
-      const paramName = `p.global[${idx + 1}]`;
+      const pMatch = /^p\.global\[(\d+)\]$/.exec(String(row.parameter ?? ''));
+      const num = pMatch ? Number(pMatch[1]) : idx + 1;
+      const code = `S${String(num).padStart(3, '0')}`;
+      const paramName = row.parameter || `p.global[${num}]`;
       const q025 = clamp01(row.q025);
       const q975 = clamp01(row.q975);
       const mean = clamp01(row.mean);
@@ -255,10 +257,14 @@ export function renderResultOverviewHtml(job, diagFilter = 'all', escapeHtml = (
     ${noteText}
   </div>`;
 
-  const sc = res.sampleCount ?? {};
-  const retainedPerChain = sc.retainedPerChain ?? '—';
-  const chains = sc.chains ?? res.parameters?.chains ?? '—';
-  const totalRetained = sc.totalRetained ?? '—';
+  const scObj = res.sampleCount && typeof res.sampleCount === 'object' ? res.sampleCount : null;
+  const chains = scObj?.chains ?? res.parameters?.mcmc?.chains ?? res.parameters?.chains ?? '—';
+  const retainedPerChain = scObj?.retainedPerChain ?? res.convergence?.retainedPerChain ?? '—';
+  const totalRetained =
+    typeof res.sampleCount === 'number'
+      ? res.sampleCount
+      : scObj?.totalRetained ??
+        (Number.isFinite(retainedPerChain) && Number.isFinite(chains) ? retainedPerChain * chains : '—');
 
   const maxGelmanStr = diag.maxGelman !== null ? diag.maxGelman.toFixed(4) : 'NA';
   const gelmanBad = diag.hasNonFinite || (diag.maxGelman !== null && diag.maxGelman > 1.05);

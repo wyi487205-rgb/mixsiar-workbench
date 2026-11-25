@@ -196,4 +196,19 @@ test('renderPosteriorForestSvg & renderDiagnosticsTable & renderResultOverviewHt
   assert.match(overview, /筛查说明文本/);
   assert.match(overview, /总保留抽样/);
   assert.match(overview, /本次任务未生成 PDF 图表文件/);
+
+  // Real r/worker.R result.json shape: numeric sampleCount + convergence.retainedPerChain + parameters.mcmc.chains
+  const realWorkerJob = {
+    ...job,
+    result: {
+      ...job.result,
+      sampleCount: 3000,
+      parameters: { isotopes: ['d13C', 'd15N'], mcmc: { chainLength: 6000, burn: 3000, thin: 3, chains: 3 } },
+      convergence: { status: 'needs_review', warnings: ['短链提示'], retainedPerChain: 1000, note: '经典 Gelman-Rubin 筛查说明' },
+    },
+  };
+  const realOverview = renderResultOverviewHtml(realWorkerJob, 'all', escapeHtml);
+  assert.match(realOverview, /<strong class="kpi-value">3000<\/strong>/);
+  assert.match(realOverview, /每链 1000 次 × 3 链/);
+  assert.match(realOverview, /经典 Gelman-Rubin 筛查说明/);
 });
