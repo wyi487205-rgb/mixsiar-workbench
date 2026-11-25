@@ -1,4 +1,5 @@
-import { cp, mkdir, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { cp, mkdir, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,13 +19,22 @@ await cp(join(root, 'shared', 'model.mjs'), join(sharedOut, 'model.mjs'));
 await cp(join(root, 'shared', 'data-files.mjs'), join(sharedOut, 'data-files.mjs'));
 await cp(join(root, 'src', 'style.css'), join(assets, 'style.css'));
 
-for (const entry of ['main.mjs', 'longgang-demo.mjs']) {
-  if (existsSync(join(root, 'src', entry))) {
-    await cp(join(root, 'src', entry), join(assets, entry));
+for (const entry of await readdir(join(root, 'src'), { withFileTypes: true })) {
+  if (entry.isFile() && entry.name.endsWith('.mjs')) {
+    await cp(join(root, 'src', entry.name), join(assets, entry.name));
   }
 }
 
-const vendorAssets = join(root, 'vendor', 'univer', 'assets');
+const vendorPath = join('vendor', 'univer', 'assets');
+let vendorAssets = join(root, vendorPath);
+if (!existsSync(vendorAssets)) {
+  try {
+    const gitDir = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    vendorAssets = join(dirname(gitDir), vendorPath);
+  } catch {} // Source archives can omit both Git metadata and vendor assets.
+}
 if (existsSync(vendorAssets)) {
   await cp(vendorAssets, assets, { recursive: true });
 }

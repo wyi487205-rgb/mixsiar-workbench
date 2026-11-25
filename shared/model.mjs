@@ -31,16 +31,53 @@ export function headers(isotopes) {
 
 const blank = (v) => v === null || v === undefined || (typeof v === 'string' && !v.trim());
 const numeric = (v) => typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v.trim()) && Number.isFinite(Number(v));
+const mcmcRanges = [['iterations', 100, 300000], ['burn', 0, 299999], ['thin', 1, 1000], ['chains', 2, 4], ['seed', 1, 2147483647]];
+const retainedDraws = ({ iterations, burn, thin }) => Math.floor((iterations - burn) / thin);
+const halfIterations = (iterations) => Math.ceil(iterations / 2);
+
+function* mcmcIssues(config) {
+  for (const [key, min, max] of mcmcRanges) {
+    if (!Number.isInteger(config?.[key]) || config[key] < min || config[key] > max) {
+      yield [key, `${key} 必须是 ${min}–${max} 的整数。`];
+    }
+  }
+  if (config && (config.burn >= config.iterations || retainedDraws(config) < 10)) {
+    yield [config.burn >= config.iterations ? 'burn' : 'iterations', '迭代数必须大于预热数，且每链至少保留10次抽样。'];
+  }
+  if (config && config.burn < halfIterations(config.iterations)) {
+    yield ['burn', 'burn 至少为 iterations 的一半，以符合 R2jags 的实际预热行为。'];
+  }
+}
+
+export function computeMcmcSummary(config) {
+  const values = Object.fromEntries(mcmcRanges.map(([key]) => {
+    const value = config?.[key];
+    return [key, numeric(value) ? Number(value) : null];
+  }));
+  const reason = mcmcIssues(values).next().value?.[1] ?? null;
+  const valid = reason === null;
+  const retainedPerChain = valid ? retainedDraws(values) : null;
+  const { iterations, burn, chains } = values;
+  return {
+    valid, retainedPerChain, totalRetained: valid ? retainedPerChain * chains : null,
+    effectiveBurn: Number.isInteger(iterations) && Number.isInteger(burn) ? Math.max(burn, halfIterations(iterations)) : null,
+    shortChain: valid && retainedPerChain < 1000, reason,
+  };
+}
 
 /** 坐标为工作表中的一基行/列；第1行始终是字段名。前后端共用。 */
 export function validate(input) {
   const errors = [];
   const add = (sheet, row, column, message) => errors.push({ sheet, row, column, message });
-  if (!input || typeof input !== 'object') return [{ sheet: 'config', row: 1, column: 1, message: '提交内容必须是 JSON 对象。' }];
+  const addConfig = (field, message) => errors.push({ sheet: 'config', row: 1, column: 1, message, field });
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    addConfig('isotopes', '提交内容必须是 JSON 对象。');
+    return errors;
+  }
   const { isotopes, tables, config } = input;
   if (!Array.isArray(isotopes) || isotopes.length < 1 || isotopes.length > 4 ||
       isotopes.some((s) => typeof s !== 'string' || !/^d[A-Za-z0-9]+$/.test(s)) || new Set(isotopes).size !== isotopes.length) {
-    add('config', 1, 1, '同位素须为1–4个不同的 d 开头英文字母/数字字段，例如 d13C、d15N。');
+    addConfig('isotopes', '同位素须为1–4个不同的 d 开头英文字母/数字字段，例如 d13C、d15N。');
     return errors;
   }
   const expected = headers(isotopes);
@@ -87,11 +124,7 @@ export function validate(input) {
   if (sources.length !== discr.length) add('discrimination', 2, 1, '分馏校正的来源数量必须与来源端元一致。');
   for (const [i, name] of discr.entries()) if (!sources.includes(name)) add('discrimination', i + 2, 1, `来源“${name}”未出现在来源端元表中。`);
   for (const name of sources) if (!discr.includes(name)) add('discrimination', 2, 1, `缺少来源“${name}”的分馏校正。`);
-  for (const [key, min, max] of [['iterations', 100, 300000], ['burn', 0, 299999], ['thin', 1, 1000], ['chains', 2, 4], ['seed', 1, 2147483647]]) {
-    if (!Number.isInteger(config?.[key]) || config[key] < min || config[key] > max) add('config', 1, 1, `${key} 必须是 ${min}–${max} 的整数。`);
-  }
-  if (config && (config.burn >= config.iterations || Math.floor((config.iterations - config.burn) / config.thin) < 10)) add('config', 1, 1, '迭代数必须大于预热数，且每链至少保留10次抽样。');
-  if (config && config.burn < Math.ceil(config.iterations / 2)) add('config', 1, 1, 'burn 至少为 iterations 的一半，以符合 R2jags 的实际预热行为。');
+  for (const [field, message] of mcmcIssues(config)) addConfig(field, message);
   return errors.slice(0, 100);
 }
 
