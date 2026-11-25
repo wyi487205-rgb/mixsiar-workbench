@@ -17,6 +17,11 @@ function sortedSubdirectories(directory) {
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
 }
 
+export function rChildEnvironment(environment = process.env) {
+  return Object.fromEntries(Object.entries(environment).filter(([key]) =>
+    !['MIXSIAR_AI_TOKEN', 'MIXSIAR_AI_ENABLED'].includes(key.toUpperCase())));
+}
+
 export function rEnvironment({ runtimeDirectory = join(projectRoot, 'r'), library, isolated = false } = {}) {
   const practice = process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'IsotopePractice');
   const libs = (isolated ? [library] : [library, join(runtimeDirectory, 'library'), process.env.R_LIBS_USER, practice && join(practice, 'R-library')]).filter(Boolean);
@@ -26,7 +31,8 @@ export function rEnvironment({ runtimeDirectory = join(projectRoot, 'r'), librar
     libs.push(privateLibrary, ...sortedSubdirectories(privateLibrary).map(name => join(privateLibrary, name)));
   }
   const jags = findJagsHome();
-  return { ...process.env, MIXSIAR_ISOLATED_LIBRARY: isolated ? '1' : '0', ...(isolated ? { R_LIBS: '', R_LIBS_SITE: '' } : {}), ...(jags ? { JAGS_HOME: jags, PATH: `${join(jags, 'x64', 'bin')}${delimiter}${process.env.PATH || ''}` } : {}), R_LIBS_USER: libs.join(delimiter), LC_ALL: process.platform === 'win32' ? 'English_United States.utf8' : (process.env.LC_ALL || 'C.UTF-8') };
+  const baseEnv = rChildEnvironment();
+  return { ...baseEnv, MIXSIAR_ISOLATED_LIBRARY: isolated ? '1' : '0', ...(isolated ? { R_LIBS: '', R_LIBS_SITE: '' } : {}), ...(jags ? { JAGS_HOME: jags, PATH: `${join(jags, 'x64', 'bin')}${delimiter}${baseEnv.PATH || ''}` } : {}), R_LIBS_USER: libs.join(delimiter), LC_ALL: process.platform === 'win32' ? 'English_United States.utf8' : (baseEnv.LC_ALL || 'C.UTF-8') };
 }
 export function findJagsHome() {
   if (process.platform !== 'win32') return null;
@@ -76,7 +82,7 @@ export function findRscriptCandidates() {
 }
 export function doctor({ executable = findRscript(), runtimeDirectory = join(projectRoot, 'r'), environment = rEnvironment({ runtimeDirectory }) } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(executable, ['--vanilla', join(runtimeDirectory, 'doctor.R')], { env: environment, windowsHide: true });
+    const child = spawn(executable, ['--vanilla', join(runtimeDirectory, 'doctor.R')], { env: rChildEnvironment(environment), windowsHide: true });
     let out = '', err = '';
     const timer = setTimeout(() => { child.kill(); resolve({ ok: false, error: 'R 环境检查超时。', executable }); }, 30000);
     child.stdout.on('data', (chunk) => { out += chunk; });

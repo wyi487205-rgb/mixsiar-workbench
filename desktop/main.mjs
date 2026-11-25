@@ -1,14 +1,14 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, shell } from 'electron';
-import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
-import { join, dirname, delimiter, isAbsolute } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createApplication } from '../server/index.mjs';
-import { doctor, findRscript, rEnvironment, projectRoot } from '../server/runtime.mjs';
-import { prepareRuntime } from './setup-runtime.mjs';
-import { example, normalize } from '../shared/model.mjs';
-import { readSettings, saveSettings, validateSettings, defaultSettings } from './settings.mjs';
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = await import('electron');
+const { randomBytes } = await import('node:crypto');
+const { appendFile, mkdir, readFile, rm, writeFile } = await import('node:fs/promises');
+const { join, dirname, delimiter, isAbsolute } = await import('node:path');
+const { fileURLToPath } = await import('node:url');
+const { createApplication } = await import('../server/index.mjs');
+const { writeJson } = await import('../server/jobs.mjs');
+const { doctor, findRscript, rEnvironment, projectRoot } = await import('../server/runtime.mjs');
+const { prepareRuntime } = await import('./setup-runtime.mjs');
+const { example, normalize } = await import('../shared/model.mjs');
+const { readSettings, saveSettings, validateSettings, defaultSettings } = await import('./settings.mjs');
 
 app.setName('MixSIAR Workbench');
 app.setAppUserModelId('org.mixsiar.workbench');
@@ -18,7 +18,7 @@ if (process.env.MIXSIAR_USER_DATA) {
 }
 const ownDirectory = dirname(fileURLToPath(import.meta.url));
 const userData = app.getPath('userData');
-const paths = { userData, library: join(userData, 'r-library'), jobs: join(userData, 'jobs'), log: join(userData, 'desktop.log') };
+const paths = { userData, library: join(userData, 'r-library'), jobs: join(userData, 'jobs'), log: join(userData, 'desktop.log'), aiBridge: join(userData, 'ai-bridge.json') };
 const runtimeDirectory = app.isPackaged ? join(process.resourcesPath, 'r') : join(projectRoot, 'r');
 let mainWindow, settingsWindow, service, origin, settings, installChild;
 let setupStatus = { running: false, stage: '尚未开始', message: '', events: [] };
@@ -29,6 +29,15 @@ const runtimeOptions = (values) => ({
   executable: values.rscript || findRscript(), runtimeDirectory,
   environment: rEnvironment({ runtimeDirectory, library: /[\\/]r-library[\\/]4\.[56]$/.test(values.rLibrary) ? values.rLibrary : [values.rLibrary, paths.library].filter(Boolean).join(delimiter), isolated: /[\\/]r-library[\\/]4\.[56]$/.test(values.rLibrary) }),
 });
+
+async function syncAiBridgeFile({ enabled, enabledAt }) {
+  if (!enabled) {
+    await rm(paths.aiBridge, { force: true }).catch(() => {});
+    return;
+  }
+  if (!origin) return;
+  await writeJson(paths.aiBridge, { origin, pid: process.pid, enabledAt: enabledAt ?? new Date().toISOString() });
+}
 
 function constrainWindow(window, allowed) {
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -120,9 +129,16 @@ function registerSettings() {
 async function start() {
   await mkdir(userData, { recursive: true });
   settings = await readSettings(userData).catch(async (error) => { await log(error.message); dialog.showErrorBox('设置文件需要修复', error.message); return { ...defaultSettings }; });
-  service = await createApplication({ dataDir: paths.jobs, staticDirectory: join(projectRoot, 'dist'), ...runtimeOptions(settings), secretToken: token });
+  service = await createApplication({
+    dataDir: paths.jobs,
+    staticDirectory: join(projectRoot, 'dist'),
+    ...runtimeOptions(settings),
+    secretToken: token,
+    onAiStateChange: syncAiBridgeFile,
+  });
   await new Promise((resolve, reject) => { service.server.once('error', reject); service.server.listen(0, '127.0.0.1', resolve); });
   origin = `http://127.0.0.1:${service.server.address().port}`;
+  if (service.ai.enabled) await syncAiBridgeFile({ enabled: true, enabledAt: service.ai.enabledAt });
   await log(`启动 ${app.getVersion()}，Electron ${process.versions.electron} / Node ${process.versions.node}，后端 ${origin}`);
   mainWindow = new BrowserWindow({ width: 1500, height: 980, minWidth: 1000, minHeight: 720, title: 'MixSIAR Workbench', backgroundColor: '#f6f7f9',
     webPreferences: { preload: join(ownDirectory, 'main-preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true },
@@ -159,6 +175,18 @@ async function start() {
     if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('拒绝来自其他窗口的请求。');
     await openSettings();
   });
+  ipcMain.handle('app:ai-info', async event => {
+    if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('拒绝来自其他窗口的请求。');
+    const source = join(projectRoot, 'server', 'mcp-bridge.mjs');
+    // External Node cannot load scripts from Electron's ASAR archive.
+    const mcpBridgePath = app.isPackaged ? join(userData, 'mcp-bridge.mjs') : source;
+    if (app.isPackaged) await writeFile(mcpBridgePath, await readFile(source));
+    return {
+      mcpBridgePath,
+      origin,
+      bridgeFile: paths.aiBridge,
+    };
+  });
   registerSettings();
   await mainWindow.loadURL(origin);
   mainWindow.show();
@@ -186,6 +214,7 @@ app.on('before-quit', (event) => {
     }
     shuttingDown = true;
     if (installChild) service.jobs.stopChild(installChild);
+    await rm(paths.aiBridge, { force: true }).catch(() => {});
     await service?.close(); await log('桌面服务已关闭。');
     if (restartRequested) app.relaunch();
     app.quit();
@@ -195,5 +224,5 @@ app.on('window-all-closed', () => app.quit());
 if (!app.requestSingleInstanceLock()) app.exit(0);
 else {
   app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
-  app.whenReady().then(start).catch(async (error) => { await log(error.stack || error.message); dialog.showErrorBox('MixSIAR 启动失败', `${error.message}\n日志：${paths.log}`); await service?.close(); app.exit(1); });
+  app.whenReady().then(start).catch(async (error) => { await log(error.stack || error.message); dialog.showErrorBox('MixSIAR 启动失败', `${error.message}\n日志：${paths.log}`); await rm(paths.aiBridge, { force: true }).catch(() => {}); await service?.close(); app.exit(1); });
 }

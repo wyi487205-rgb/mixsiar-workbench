@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import fs, { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { PassThrough } from 'node:stream';
 import { createApplication } from '../server/index.mjs';
+import { runProcess } from '../desktop/setup-runtime.mjs';
+import { handleJsonRpcMessage } from '../server/mcp-bridge.mjs';
 import { findRscriptCandidates, rEnvironment } from '../server/runtime.mjs';
-import { defaultConfig, example } from '../shared/model.mjs';
+import { crc32 } from '../server/zip.mjs';
+import { defaultConfig, example, normalize } from '../shared/model.mjs';
 
 async function fixture(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'mixsiar-test-'));
@@ -91,28 +96,18 @@ test('static files serve JavaScript modules with a browser-compatible MIME type'
   }
 });
 
-test('draft GET and PUT retain the newest snapshot across requests', async t => {
+test('legacy /api/draft GET is read-only compatible and PUT returns 410', async t => {
   const { start } = await fixture(t);
   const { request } = await start();
   const initial = await request('/api/draft');
   assert.equal(initial.status, 200);
-  assert.equal(await initial.json(), null);
-  const draft = { updatedAt: 2, selected: 'field', drafts: { field: {
-    isotopes: 'd13C,d15N', config: Object.fromEntries(Object.entries(defaultConfig).map(([key, value]) => [key, String(value)])),
-    tables: example.tables,
-  } } };
-  const saved = await request('/api/draft', jsonRequest('PUT', draft));
-  assert.equal(saved.status, 200);
-  assert.deepEqual(await saved.json(), { saved: true });
-  for (const updatedAt of [1, 2]) {
-    const stale = await request('/api/draft', jsonRequest('PUT', { ...draft, updatedAt }));
-    assert.equal(stale.status, 409);
-    assert.match((await stale.json()).error, /较新的草稿/);
-  }
-  const invalid = await request('/api/draft', jsonRequest('PUT', { ...draft, selected: 'missing' }));
-  assert.equal(invalid.status, 422);
-  await invalid.json();
-  assert.deepEqual(await (await request('/api/draft')).json(), draft);
+  const body = await initial.json();
+  assert.equal(body.migrated, true);
+  assert.equal(body.items.length, 2);
+
+  const putRes = await request('/api/draft', jsonRequest('PUT', { updatedAt: 2 }));
+  assert.equal(putRes.status, 410);
+  assert.match((await putRes.json()).error, /\/api\/datasets/);
 });
 
 test('submitting a job is idempotent, and its actual artifacts and log are available over HTTP', async t => {
@@ -142,7 +137,7 @@ test('submitting a job is idempotent, and its actual artifacts and log are avail
   const resultBefore = await request(`${route}/result`);
   assert.equal(resultBefore.status, 409);
   await resultBefore.json();
-  assert.deepEqual(await (await request(`${route}/input`)).json(), example);
+  assert.deepEqual(await (await request(`${route}/input`)).json(), { ...example, datasetId: null, notes: '' });
 
   const repeated = await submit(request);
   assert.equal(repeated.status, 200);
@@ -341,4 +336,523 @@ test('Windows runtime discovery finds private R versions and appends private lib
     explicitLibrary, join(runtimeDirectory, 'library'), environmentLibrary, join(practice, 'R-library'), library, join(library, '4.6'), join(library, '4.5'),
   ]);
   assert.equal(rEnvironment({ runtimeDirectory, library: explicitLibrary, isolated: true }).R_LIBS_USER, explicitLibrary);
+});
+
+function parseZipEntries(buffer) {
+  const eocdOffset = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(eocdOffset >= 0, 'EOCD signature missing');
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+  const out = [];
+  let ptr = cdOffset;
+  for (let i = 0; i < totalEntries; i++) {
+    assert.equal(buffer.readUInt32LE(ptr), 0x02014b50, 'Central directory signature');
+    const flags = buffer.readUInt16LE(ptr + 8);
+    assert.equal(flags & 0x0800, 0x0800, 'UTF-8 filename flag should be set');
+    const expectedCrc = buffer.readUInt32LE(ptr + 16);
+    const size = buffer.readUInt32LE(ptr + 24);
+    const nameLen = buffer.readUInt16LE(ptr + 28);
+    const extraLen = buffer.readUInt16LE(ptr + 30);
+    const commentLen = buffer.readUInt16LE(ptr + 32);
+    const localOffset = buffer.readUInt32LE(ptr + 42);
+    const name = buffer.toString('utf8', ptr + 46, ptr + 46 + nameLen);
+    ptr += 46 + nameLen + extraLen + commentLen;
+
+    assert.equal(buffer.readUInt32LE(localOffset), 0x04034b50, 'Local header signature');
+    const localNameLen = buffer.readUInt16LE(localOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const data = buffer.subarray(dataStart, dataStart + size);
+    assert.equal(crc32(data), expectedCrc, `CRC32 mismatch for ${name}`);
+    out.push({ name, data });
+  }
+  return out;
+}
+
+test('datasets migrate once from legacy draft, support CRUD/409/empty-restart, and restore builtins', async t => {
+  const { dataDir, settings } = await fixture(t);
+  await mkdir(dataDir, { recursive: true });
+  const legacyDraft = {
+    updatedAt: 1700000000000,
+    selected: 'imported',
+    drafts: {
+      carbon: {
+        isotopes: 'd13C, d15N',
+        config: Object.fromEntries(Object.entries(defaultConfig).map(([k, v]) => [k, String(v)])),
+        tables: example.tables,
+      },
+      imported: {
+        name: '遗留导入样本',
+        isotopes: 'd15N',
+        config: { ...Object.fromEntries(Object.entries(defaultConfig).map(([k, v]) => [k, String(v)])), seed: '42' },
+        tables: {
+          mixture: [['Sample', 'd15N'], ['M1', 5.1], ['M2', 6.2]],
+          sources: [['Source', 'Meand15N', 'SDd15N', 'n'], ['S1', 2, 0.5, 10], ['S2', 9, 0.7, 12]],
+          discrimination: [['Source', 'Meand15N', 'SDd15N'], ['S1', 0, 0], ['S2', 0, 0]],
+        },
+      },
+    },
+  };
+  await writeFile(join(dataDir, 'workbench-draft.json'), JSON.stringify(legacyDraft));
+
+  let app = await createApplication(settings);
+  await once(app.server.listen(0, '127.0.0.1'), 'listening');
+  let origin = `http://127.0.0.1:${app.server.address().port}`;
+  let req = (route, init) => fetch(origin + route, init);
+
+  // Backup workbench-draft.json must still exist
+  assert.deepEqual(JSON.parse(await readFile(join(dataDir, 'workbench-draft.json'), 'utf8')), legacyDraft);
+
+  const listRes = await (await req('/api/datasets')).json();
+  assert.equal(listRes.items.length, 3); // migrated carbon + imported + backfilled nitrate
+  const importedMeta = listRes.items.find(i => i.sourceType === 'imported');
+  const nitrateMeta = listRes.items.find(i => i.sourceType === 'builtin-nitrate');
+  assert.equal(importedMeta.name, '遗留导入样本');
+  assert.equal(listRes.selectedId, importedMeta.id);
+  assert.equal(nitrateMeta.hasNotes, true);
+
+  // Create custom dataset
+  const createdRes = await req('/api/datasets', jsonRequest('POST', {
+    name: '新实验数据集',
+    isotopes: ['d13C', 'd15N'],
+    tables: example.tables,
+    config: defaultConfig,
+    notes: '# 备注\n测试说明',
+    select: true,
+  }));
+  assert.equal(createdRes.status, 201);
+  const created = await createdRes.json();
+  assert.equal(created.revision, 1);
+
+  // Update with expectedRevision and trigger 409 on stale revision
+  const updatedRes = await req(`/api/datasets/${created.id}`, jsonRequest('PUT', {
+    expectedRevision: 1,
+    name: '新实验数据集 v2',
+    notes: '# 备注\n已更新',
+  }));
+  assert.equal(updatedRes.status, 200);
+  const updated = await updatedRes.json();
+  assert.equal(updated.revision, 2);
+
+  const conflictRes = await req(`/api/datasets/${created.id}`, jsonRequest('PUT', {
+    expectedRevision: 1,
+    name: '冲突名称',
+  }));
+  assert.equal(conflictRes.status, 409);
+  const conflictBody = await conflictRes.json();
+  assert.equal(conflictBody.currentRevision, 2);
+  assert.equal(conflictBody.dataset.name, '新实验数据集 v2');
+
+  // Duplicate dataset
+  const dupRes = await req(`/api/datasets/${created.id}/duplicate`, jsonRequest('POST', {}));
+  assert.equal(dupRes.status, 201);
+  const dup = await dupRes.json();
+  assert.notEqual(dup.id, created.id);
+  assert.equal(dup.sourceType, 'custom');
+  assert.equal(dup.notes, '# 备注\n已更新');
+
+  // Delete ALL datasets
+  const allAfterDup = await (await req('/api/datasets')).json();
+  for (const item of allAfterDup.items) {
+    const del = await req(`/api/datasets/${item.id}`, { method: 'DELETE' });
+    assert.equal(del.status, 200);
+  }
+  const emptyList = await (await req('/api/datasets')).json();
+  assert.equal(emptyList.items.length, 0);
+  assert.equal(emptyList.selectedId, null);
+
+  // Restart server on same dataDir -> must stay empty!
+  await app.close();
+  app = await createApplication(settings);
+  await once(app.server.listen(0, '127.0.0.1'), 'listening');
+  origin = `http://127.0.0.1:${app.server.address().port}`;
+  req = (route, init) => fetch(origin + route, init);
+
+  const afterRestart = await (await req('/api/datasets')).json();
+  assert.equal(afterRestart.items.length, 0);
+  assert.equal(afterRestart.selectedId, null);
+
+  // Create one custom dataset, then restore builtins (should add 2 builtins without overwriting custom)
+  const customAfter = await (await req('/api/datasets', jsonRequest('POST', {
+    name: '用户保留集', isotopes: ['d13C'], tables: example.tables, select: true,
+  }))).json();
+  const restoreRes = await (await req('/api/datasets/restore-builtins', { method: 'POST' })).json();
+  assert.equal(restoreRes.restored.length, 2);
+  assert.equal(restoreRes.items.length, 3);
+  assert.ok(restoreRes.items.some(i => i.id === customAfter.id));
+
+  const changes = await (await req('/api/changes')).json();
+  assert.ok(changes.changeSeq > 0);
+  assert.ok(changes.datasetsSeq > 0);
+  assert.equal(changes.selectedDatasetId, customAfter.id);
+
+  await app.close();
+});
+
+test('jobs reject active deletion, enforce read locks, tombstone idempotency keys, and export valid UTF-8 ZIP', async t => {
+  const worker = stubRscript(t, `
+    const { writeFileSync } = require('node:fs');
+    process.stdin.once('data', () => {
+      writeFileSync('result.json', JSON.stringify({ summary: [{ mean: 0.42 }] }));
+      writeFileSync('isospace.pdf', '%PDF-1.4');
+      process.stdout.write('done\\n');
+      process.stdin.pause();
+    });
+  `);
+  const { dataDir, start } = await fixture(t);
+  const { app, request } = await start();
+
+  const submitRes = await submit(request, { ...example, datasetName: '龙岗测试', notes: '# 说明\n测试笔记' }, 'delete-export-key-0001');
+  assert.equal(submitRes.status, 202);
+  const { id } = await submitRes.json();
+
+  // Active job cannot be deleted
+  const activeDel = await request(`/api/jobs/${id}`, { method: 'DELETE' });
+  assert.equal(activeDel.status, 409);
+
+  while (!worker()) await delay(5);
+  worker().stdin.end('go');
+  const doneJob = await completedJob(request, id);
+  assert.equal(doneJob.status, 'succeeded');
+  assert.ok(doneJob.artifacts.includes('notes.md'));
+
+  // Export ZIP and verify CRC32 + UTF-8 filenames + manifest.json + notes.md
+  const exportRes = await request(`/api/jobs/${id}/export`);
+  assert.equal(exportRes.status, 200);
+  assert.equal(exportRes.headers.get('content-type'), 'application/zip');
+  const zipBuf = Buffer.from(await exportRes.arrayBuffer());
+  const entries = parseZipEntries(zipBuf);
+  const entryNames = entries.map(e => e.name);
+  for (const expectedName of ['input.json', 'config.json', 'mixture.csv', 'source.csv', 'discrimination.csv', 'result.json', 'run.log', 'notes.md', 'isospace.pdf', 'manifest.json']) {
+    assert.ok(entryNames.includes(expectedName), `Missing ${expectedName} in ZIP`);
+  }
+  const manifest = JSON.parse(entries.find(e => e.name === 'manifest.json').data.toString('utf8'));
+  assert.equal(manifest.jobId, id);
+  assert.equal(manifest.datasetName, '龙岗测试');
+  assert.equal(entries.find(e => e.name === 'notes.md').data.toString('utf8'), '# 说明\n测试笔记');
+
+  // Read lock prevents deletion while active
+  let deleteWhileLockedStatus;
+  await app.jobs.withReadLock(id, async () => {
+    const res = await request(`/api/jobs/${id}`, { method: 'DELETE' });
+    deleteWhileLockedStatus = res.status;
+  });
+  assert.equal(deleteWhileLockedStatus, 409);
+
+  // Terminal delete succeeds and cleans directory
+  const deleting = app.jobs.delete(id);
+  await assert.rejects(app.jobs.withReadLock(id, () => assert.fail('read entered a deleting job')), { status: 409 });
+  await assert.rejects(app.jobs.delete(id), { status: 409 });
+  assert.deepEqual(await deleting, { deleted: true, id });
+  assert.equal((await request(`/api/jobs/${id}`)).status, 404);
+  await assert.rejects(readFile(join(dataDir, id, 'status.json')), { code: 'ENOENT' });
+
+  // Tombstone recognizes deleted idempotency key
+  const replaySame = await submit(request, { ...example, datasetName: '龙岗测试', notes: '# 说明\n测试笔记' }, 'delete-export-key-0001');
+  assert.equal(replaySame.status, 410);
+  const replayDiff = await submit(request, { ...example, config: { ...defaultConfig, seed: 99 } }, 'delete-export-key-0001');
+  assert.equal(replayDiff.status, 409);
+});
+
+test('AI takeover enforces token lifecycle, isolates desktop token & R env, and bridges MCP 2025-11-25 stdio', async t => {
+  const worker = stubRscript(t, `
+    const { writeFileSync } = require('node:fs');
+    writeFileSync('env_leak.json', JSON.stringify({ hasAiToken: Boolean(process.env.MIXSIAR_AI_TOKEN), hasAiEnabled: Boolean(process.env.MIXSIAR_AI_ENABLED) }));
+    writeFileSync('result.json', JSON.stringify({ summary: [{ mean: 0.6 }] }));
+    process.stdout.write('mcp run ok\\n');
+  `);
+  void worker;
+  const desktopSecret = 'desktop-only-secret-token';
+  const { start } = await fixture(t, { secretToken: desktopSecret, aiEnv: {},
+    environment: { ...process.env, MIXSIAR_AI_TOKEN: 'worker-must-not-inherit-this', MIXSIAR_AI_ENABLED: '1' } });
+  const { app, request } = await start();
+  const origin = `http://127.0.0.1:${app.server.address().port}`;
+
+  // Without X-Desktop-Token, normal API is blocked (403)
+  assert.equal((await request('/api/datasets')).status, 403);
+  // AI API disabled by default (403)
+  assert.equal((await request('/api/ai/v1/datasets')).status, 403);
+
+  // Enable AI using desktop token
+  const enableRes = await request('/api/ai/enable', { method: 'POST', headers: { 'X-Desktop-Token': desktopSecret } });
+  assert.equal(enableRes.status, 200);
+  const { enabled, token } = await enableRes.json();
+  assert.equal(enabled, true);
+  assert.ok(token && token.length >= 24);
+  assert.notEqual(token, desktopSecret);
+  assert.equal((await request('/api/ai/status')).status, 403);
+  assert.equal((await (await request('/api/ai/status', { headers: { 'X-Desktop-Token': desktopSecret } })).json()).token, token);
+
+  // AI API rejects missing/wrong bearer and desktop token alone, accepts valid bearer
+  assert.equal((await request('/api/ai/v1/datasets')).status, 401);
+  assert.equal((await request('/api/ai/v1/datasets', { headers: { 'X-Desktop-Token': desktopSecret } })).status, 401);
+  assert.equal((await request('/api/ai/v1/datasets', { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+  assert.equal((await request('/api/ai/v1/datasets', { headers: { Authorization: `Bearer ${token}` } })).status, 200);
+
+  const mcpRoute = '/api/ai/v1/mcp';
+  const mcpHeaders = { Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream' };
+  const mcpPost = (frame, extra = {}) => request(mcpRoute, jsonRequest('POST', { jsonrpc: '2.0', ...frame }, { ...mcpHeaders, ...extra }));
+  assert.equal((await request(mcpRoute, jsonRequest('POST', { method: 'ping' }))).status, 401);
+  assert.equal((await mcpPost({ id: 1, method: 'ping' }, { Origin: 'https://outside.invalid' })).status, 403);
+  const noSse = await request(mcpRoute, { headers: mcpHeaders });
+  assert.equal(noSse.status, 405);
+  assert.equal(noSse.headers.get('allow'), 'POST');
+  const initialize = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } };
+  const handshake = await mcpPost({ id: 'init', method: 'initialize', params: initialize });
+  assert.equal(handshake.status, 200);
+  assert.match(handshake.headers.get('content-type'), /application\/json/);
+  assert.equal((await handshake.json()).result.protocolVersion, '2025-11-25');
+  const notified = await mcpPost({ method: 'notifications/initialized' }, { 'MCP-Protocol-Version': '2025-11-25' });
+  assert.equal(notified.status, 202);
+  assert.equal(await notified.text(), '');
+  assert.equal((await mcpPost({ id: 1, method: 'ping' }, { 'MCP-Protocol-Version': 'invalid' })).status, 400);
+  assert.deepEqual(await (await mcpPost({ id: 0, method: 'ping' })).json(), { jsonrpc: '2.0', id: 0, result: {} });
+  assert.equal((await (await mcpPost({ id: 2, method: 'tools/list' })).json()).result.tools.length, 10);
+  const directTool = await (await mcpPost({ id: 3, method: 'tools/call', params: { name: 'list_datasets' } })).json();
+  assert.equal(JSON.parse(directTool.result.content[0].text).items.length, 2);
+  const missingTool = await (await mcpPost({ id: 4, method: 'tools/call', params: { name: 'missing' } })).json();
+  assert.equal(missingTool.error.code, -32602);
+  const badFrame = await mcpPost({ id: null, method: 'ping' });
+  assert.equal(badFrame.status, 400);
+  assert.equal((await badFrame.json()).error.code, -32600);
+
+  const mcpChild = childProcess.spawn(process.execPath, ['server/mcp-bridge.mjs'], {
+    env: { ...process.env, MIXSIAR_API_URL: origin, MIXSIAR_AI_TOKEN: token },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const bridgeExit = once(mcpChild, 'close');
+  t.after(() => mcpChild.kill());
+
+  let stdoutBuf = '';
+  const waiters = new Map();
+  mcpChild.stdout.setEncoding('utf8').on('data', (chunk) => {
+    stdoutBuf += chunk;
+    let idx;
+    while ((idx = stdoutBuf.indexOf('\n')) !== -1) {
+      const line = stdoutBuf.slice(0, idx).trim();
+      stdoutBuf = stdoutBuf.slice(idx + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      const resolve = waiters.get(msg.id);
+      if (resolve) { waiters.delete(msg.id); resolve(msg); }
+    }
+  });
+  const frame = (message, responseId = message.id) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`MCP response missing for ${message.method}`)), 3000);
+    waiters.set(responseId, response => { clearTimeout(timer); resolve(response); });
+    mcpChild.stdin.write(`${JSON.stringify(message)}\n`);
+  });
+  const rpc = (id, method, params) => frame({ jsonrpc: '2.0', id, method, params });
+
+  const init = await rpc(1, 'initialize', initialize);
+  assert.equal(init.result.protocolVersion, '2025-11-25');
+  mcpChild.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+
+  const tools = await rpc(2, 'tools/list', {});
+  assert.equal(tools.result.tools.length, 10);
+  assert.ok(tools.result.tools.some(tool => tool.name === 'create_dataset'));
+  assert.equal((await frame({ jsonrpc: '1.0', id: 7, method: 'ping' })).error.code, -32600);
+  assert.equal((await frame({ jsonrpc: '2.0', id: [], method: 'ping' }, null)).error.code, -32600);
+  assert.equal((await rpc(8, 'tools/call', { name: 'list_datasets', arguments: [] })).error.code, -32602);
+
+  const createdTool = await rpc(3, 'tools/call', {
+    name: 'create_dataset',
+    arguments: { name: 'AI 创建数据集', isotopes: example.isotopes, tables: example.tables, config: defaultConfig, notes: '# AI Notes', select: true },
+  });
+  assert.equal(createdTool.result.isError, false);
+  const createdDs = JSON.parse(createdTool.result.content[0].text);
+
+  const valTool = await rpc(4, 'tools/call', { name: 'validate_dataset', arguments: { id: createdDs.id } });
+  assert.equal(JSON.parse(valTool.result.content[0].text).valid, true);
+
+  const runTool = await rpc(5, 'tools/call', { name: 'run_model', arguments: { datasetId: createdDs.id } });
+  const submittedJob = JSON.parse(runTool.result.content[0].text);
+  const finishedJob = await completedJob((route, init) => fetch(origin + route, { ...init, headers: { ...(init?.headers ?? {}), 'X-Desktop-Token': desktopSecret } }), submittedJob.id);
+  assert.equal(finishedJob.status, 'succeeded');
+
+  // Verify Rscript child env did NOT inherit MIXSIAR_AI_TOKEN
+  const leakCheck = JSON.parse(await readFile(join(app.jobs.directory, submittedJob.id, 'env_leak.json'), 'utf8'));
+  assert.equal(leakCheck.hasAiToken, false);
+  assert.equal(leakCheck.hasAiEnabled, false);
+
+  const resTool = await rpc(6, 'tools/call', { name: 'get_job_result', arguments: { id: submittedJob.id } });
+  assert.deepEqual(JSON.parse(resTool.result.content[0].text), { summary: [{ mean: 0.6 }] });
+
+  mcpChild.stdin.end();
+  assert.deepEqual(await bridgeExit, [0, null]);
+
+  // Rotate invalidates old token; disable turns off AI access
+  const rotateRes = await (await request('/api/ai/rotate', { method: 'POST', headers: { 'X-Desktop-Token': desktopSecret } })).json();
+  assert.notEqual(rotateRes.token, token);
+  assert.equal((await request('/api/ai/v1/datasets', { headers: { Authorization: `Bearer ${token}` } })).status, 401);
+  assert.equal((await request('/api/ai/v1/datasets', { headers: { Authorization: `Bearer ${rotateRes.token}` } })).status, 200);
+
+  await request('/api/ai/disable', { method: 'POST', headers: { 'X-Desktop-Token': desktopSecret } });
+  assert.equal((await request('/api/ai/v1/datasets', { headers: { Authorization: `Bearer ${rotateRes.token}` } })).status, 403);
+});
+
+test('standalone AI management gives out tokens only when enabling or rotating', async t => {
+  const { start } = await fixture(t, { aiEnv: {} });
+  const { request } = await start();
+  const post = action => request(`/api/ai/${action}`, { method: 'POST' }).then(res => res.json());
+  const status = () => request('/api/ai/status').then(res => res.json());
+  const first = await post('enable');
+  assert.ok(first.token);
+  assert.deepEqual(await status(), { ...first, token: null });
+  assert.deepEqual(await post('enable'), { ...first, token: null });
+  const rotated = await post('rotate');
+  assert.ok(rotated.token && rotated.token !== first.token);
+  assert.deepEqual(await status(), { ...rotated, token: null });
+});
+
+test('doctor, setup subprocesses, and shared R environment strip AI credentials', async t => {
+  const aiKeys = ['MIXSIAR_AI_TOKEN', 'MIXSIAR_AI_ENABLED'];
+  const previous = aiKeys.map(key => process.env[key]);
+  try {
+    for (const key of aiKeys) process.env[key] = 'test-only';
+    const env = rEnvironment();
+    for (const key of aiKeys) assert.equal(env[key], undefined);
+  } finally {
+    aiKeys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
+  }
+  const environment = { ...process.env, MIXSIAR_AI_TOKEN: 'secret', MIXSIAR_AI_ENABLED: '1', mixsiar_ai_token: 'mixed-case', KEEP: 'yes' };
+  const inspect = 'console.log(JSON.stringify({ok:!Object.keys(process.env).some(k=>/^MIXSIAR_AI_(TOKEN|ENABLED)$/i.test(k)),keep:process.env.KEEP}))';
+  stubRscript(t, inspect);
+  const { app, request } = await (await fixture(t, { aiEnv: {}, checkRuntime: true, environment })).start();
+  assert.equal((await (await request('/api/health')).json()).runtime.ok, true);
+  assert.equal((await app.getRuntimeStatus()).keep, 'yes');
+  assert.deepEqual(JSON.parse(await runProcess(process.execPath, ['-e', inspect], { environment })), { ok: true, keep: 'yes' });
+});
+
+test('MCP bridge forwards valid frames with a 30 second abort signal', async t => {
+  const env = { MIXSIAR_API_URL: 'http://127.0.0.1:8321', MIXSIAR_AI_TOKEN: 'test-token' };
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const timeouts = [];
+  t.mock.method(AbortSignal, 'timeout', ms => { timeouts.push(ms); return timeout(ms); });
+  const frame = { jsonrpc: '2.0', id: 0, method: 'ping' };
+  const fetchImpl = async (url, options) => {
+    assert.equal(url, 'http://127.0.0.1:8321/api/ai/v1/mcp');
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.deepEqual(JSON.parse(options.body), frame);
+    return Response.json({ jsonrpc: '2.0', id: 0, result: {} });
+  };
+  assert.deepEqual(await handleJsonRpcMessage(frame, { env, fetchImpl }), { jsonrpc: '2.0', id: 0, result: {} });
+  assert.deepEqual(timeouts, [30000]);
+});
+
+test('dataset index recovery includes custom and imported records and skips corrupt files', async t => {
+  const { start, dataDir } = await fixture(t);
+  const { app, request } = await start();
+  const dir = join(dataDir, 'datasets');
+  const path = join(dir, 'index.json');
+  const records = [];
+  for (const sourceType of ['custom', 'imported']) {
+    const response = await request('/api/datasets', jsonRequest('POST', {
+      ...example, name: sourceType, sourceType, notes: `# ${sourceType}`, select: true,
+    }));
+    assert.equal(response.status, 201);
+    records.push(await response.json());
+  }
+  const expected = (await (await request('/api/datasets')).json()).items.map(item => item.id).sort();
+  await app.close();
+  await writeFile(join(dir, `${randomUUID()}.json`), '{"broken": true}');
+  for (const corruptIndex of [undefined, '{bad json', JSON.stringify({ version: 1, items: [] })]) {
+    if (corruptIndex === undefined) await rm(path);
+    else await writeFile(path, corruptIndex);
+    const restarted = await start();
+    const list = await (await restarted.request('/api/datasets')).json();
+    assert.deepEqual(list.items.map(item => item.id).sort(), expected);
+    assert.ok(expected.includes(list.selectedId));
+    for (const record of records) {
+      assert.deepEqual(await (await restarted.request(`/api/datasets/${record.id}`)).json(), record);
+    }
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).items, list.items);
+    await restarted.app.close();
+  }
+});
+
+test('job snapshots include notes and datasetId in idempotency and recover old input atomically', async t => {
+  stubRscript(t, "require('node:fs').writeFileSync('result.json', JSON.stringify({summary:[{mean:0.5}]}))");
+  const { start, dataDir } = await fixture(t);
+  const legacyInput = normalize(example);
+  const legacy = {
+    id: randomUUID(), key: 'snapshot-legacy-0001', datasetId: randomUUID(), status: 'failed',
+    createdAt: new Date().toISOString(), hash: createHash('sha256').update(JSON.stringify(legacyInput)).digest('hex'),
+  };
+  const legacyDirectory = join(dataDir, legacy.id);
+  await mkdir(legacyDirectory, { recursive: true });
+  await Promise.all([
+    writeFile(join(legacyDirectory, 'status.json'), JSON.stringify(legacy)),
+    writeFile(join(legacyDirectory, 'input.json'), JSON.stringify(legacyInput)),
+    writeFile(join(legacyDirectory, 'notes.md'), '# 旧任务资料'),
+  ]);
+  const { request } = await start();
+  const historical = await (await request(`/api/jobs/${legacy.id}/input`)).json();
+  assert.deepEqual(historical, { ...legacyInput, datasetId: legacy.datasetId, notes: '# 旧任务资料' });
+  assert.equal((await submit(request, historical, legacy.key)).status, 200);
+  assert.equal((await submit(request, { ...historical, notes: '' }, legacy.key)).status, 409);
+
+  const input = { ...example, datasetId: randomUUID(), notes: '# 新任务资料\n\n' };
+  const key = 'snapshot-current-0001';
+  const created = await submit(request, input, key);
+  assert.equal(created.status, 202);
+  const { id } = await created.json();
+  assert.equal((await submit(request, input, key)).status, 200);
+  assert.equal((await submit(request, { ...input, notes: '# changed' }, key)).status, 409);
+  assert.equal((await submit(request, { ...input, datasetId: randomUUID() }, key)).status, 409);
+  assert.deepEqual(await (await request(`/api/jobs/${id}/input`)).json(), { ...normalize(example), datasetId: input.datasetId, notes: input.notes });
+  assert.equal((await completedJob(request, id)).status, 'succeeded');
+  assert.equal((await request(`/api/jobs/${id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await submit(request, { ...input, notes: '' }, key)).status, 409);
+  assert.equal((await submit(request, input, key)).status, 410);
+});
+
+test('16 concurrent deletes survive restart and interrupted cleanup reconciles both directories', async t => {
+  const { start, dataDir } = await fixture(t);
+  const seed = async (index, directoryName) => {
+    const id = randomUUID();
+    const job = { id, key: `delete-concurrent-${index}`, hash: String(index), status: 'failed',
+      datasetName: '历史数据', createdAt: new Date().toISOString() };
+    const directory = join(dataDir, directoryName?.(id) ?? id);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, 'status.json'), JSON.stringify(job));
+    return job;
+  };
+  const jobs = await Promise.all(Array.from({ length: 16 }, (_, index) => seed(index)));
+  const live = await start();
+  assert.equal((await (await live.request('/api/jobs')).json()).length, 16);
+  const responses = await Promise.all(jobs.map(({ id }) => live.request(`/api/jobs/${id}`, { method: 'DELETE' })));
+  assert.deepEqual(responses.map(res => res.status), Array(16).fill(200));
+  const removed = await Promise.all(responses.map(res => res.json()));
+  assert.deepEqual(removed.map(item => item.id), jobs.map(job => job.id));
+  await live.app.close();
+
+  const path = join(dataDir, 'tombstones.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.deepEqual(Object.keys(saved).sort(), jobs.map(job => job.key).sort());
+  for (const { id, key, hash } of jobs) {
+    assert.equal(saved[key]?.id, id);
+    assert.equal(saved[key]?.hash, hash);
+  }
+  const restarted = await start();
+  assert.deepEqual(await (await restarted.request('/api/jobs')).json(), []);
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), saved);
+  assert.deepEqual((await readdir(dataDir)).filter(name => name.startsWith('.trash-') || /^[a-f0-9-]{36}$/.test(name)), []);
+  await restarted.app.close();
+
+  // Simulate exits after the tombstone write and after moving to trash.
+  const committed = jobs[0];
+  await mkdir(join(dataDir, committed.id));
+  await writeFile(join(dataDir, committed.id, 'status.json'), JSON.stringify(committed));
+  const orphan = await seed(17, id => `.trash-${id}-interrupted`);
+  const recovered = await start();
+  assert.deepEqual(await (await recovered.request('/api/jobs')).json(), []);
+  const tombstones = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(tombstones[orphan.key].id, orphan.id);
+  delete tombstones[orphan.key];
+  assert.deepEqual(tombstones, saved);
+  assert.deepEqual((await readdir(dataDir)).filter(name => name.startsWith('.trash-') || /^[a-f0-9-]{36}$/.test(name)), []);
 });

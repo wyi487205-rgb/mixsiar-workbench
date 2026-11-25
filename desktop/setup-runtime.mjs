@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { join, delimiter, isAbsolute } from 'node:path';
 import { release } from 'node:os';
 import { runtimeCatalog } from './runtime-catalog.mjs';
-import { findRscriptCandidates, findJagsHome, rEnvironment, doctor } from '../server/runtime.mjs';
+import { findRscriptCandidates, findJagsHome, rEnvironment, rChildEnvironment, doctor } from '../server/runtime.mjs';
 
 export function compatibleR(text) {
   const match = text.trim().match(/(?:^|\n)(4)\.(5|6)\.\d+\|x86_64(?:$|\r?\n)/);
@@ -34,7 +34,7 @@ export async function downloadInstaller(item, directory, report, request = fetch
 }
 export function runProcess(executable, args, { environment = process.env, timeout = 30 * 60 * 1000, output = () => {}, onChild = () => {} } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { env: environment, windowsHide: true }); onChild(child);
+    const child = spawn(executable, args, { env: rChildEnvironment(environment), windowsHide: true }); onChild(child);
     let text = '', timedOut = false;
     const capture = chunk => { text = (text + chunk.toString()).slice(-10000); output(chunk); };
     child.stdout.on('data', capture); child.stderr.on('data', capture);

@@ -16,6 +16,8 @@ import {
   renderDiagnosticsTable,
   renderResultOverviewHtml,
 } from '../src/results-view.mjs';
+import { renderSafeMarkdown } from '../src/markdown.mjs';
+import { filterSelectorItems, nextSelectorIndex } from '../src/selector.mjs';
 
 const escapeHtml = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -211,4 +213,49 @@ test('renderPosteriorForestSvg & renderDiagnosticsTable & renderResultOverviewHt
   assert.match(realOverview, /<strong class="kpi-value">3000<\/strong>/);
   assert.match(realOverview, /每链 1000 次 × 3 链/);
   assert.match(realOverview, /经典 Gelman-Rubin 筛查说明/);
+});
+
+test('renderSafeMarkdown escapes XSS payloads and formats markdown blocks cleanly', () => {
+  const md = [
+    '# 标题 <script>alert(1)</script>',
+    '',
+    '第一段包含 **加粗**、`**代码不被加粗**` 和 <img src=x onerror=alert(1)>。',
+    '换行继续。',
+    '',
+    '- 无序项 1',
+    '- 无序项 2',
+    '',
+    '1. 有序项 A',
+    '2. 有序项 B',
+  ].join('\n');
+
+  const html = renderSafeMarkdown(md, escapeHtml);
+  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /<h2>标题 &lt;script&gt;alert\(1\)&lt;\/script&gt;<\/h2>/);
+  assert.match(html, /<strong>加粗<\/strong>/);
+  assert.match(html, /<code>\*\*代码不被加粗\*\*<\/code>/);
+  assert.match(html, /<br>/);
+  assert.match(html, /<ul><li>无序项 1<\/li><li>无序项 2<\/li><\/ul>/);
+  assert.match(html, /<ol><li>有序项 A<\/li><li>有序项 B<\/li><\/ol>/);
+});
+
+test('filterSelectorItems and nextSelectorIndex support search filtering and wrap-around navigation', () => {
+  const items = [
+    { id: '1', label: '碳氮双同位素 · 教学示例', subtitle: 'd13C, d15N · v1' },
+    { id: '2', label: 'Longgang Nitrate Field', subtitle: 'd15N, d18O · v3', searchText: 'abc-1234' },
+    { id: '3', label: '自定义数据集', subtitle: 'd13C · v1' },
+  ];
+
+  assert.equal(filterSelectorItems(items, '').length, 3);
+  assert.deepEqual(filterSelectorItems(items, 'nitrate').map((i) => i.id), ['2']);
+  assert.deepEqual(filterSelectorItems(items, 'ABC-1234').map((i) => i.id), ['2']);
+  assert.deepEqual(filterSelectorItems(items, 'd13C').map((i) => i.id), ['1', '3']);
+
+  assert.equal(nextSelectorIndex(3, 0, 'ArrowUp'), 2);
+  assert.equal(nextSelectorIndex(3, 2, 'ArrowDown'), 0);
+  assert.equal(nextSelectorIndex(3, -1, 'ArrowDown'), 0);
+  assert.equal(nextSelectorIndex(3, 1, 'End'), 2);
+  assert.equal(nextSelectorIndex(3, 2, 'Home'), 0);
+  assert.equal(nextSelectorIndex(0, 0, 'ArrowDown'), -1);
 });

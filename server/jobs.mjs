@@ -1,18 +1,18 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, statSync, unlinkSync } from 'node:fs';
-import { mkdir, readFile, readdir, rename, writeFile, appendFile, open } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, writeFile, appendFile, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { findRscript, projectRoot, rEnvironment } from './runtime.mjs';
+import { findRscript, projectRoot, rEnvironment, rChildEnvironment } from './runtime.mjs';
 import { example } from '../shared/model.mjs';
 
-export const validId = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s);
+export const validId = (s) => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s);
 const csv = (table) => table.map((row) => row.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(',')).join('\n') + '\n';
 const artifactNames = new Set([
   'input.json', 'config.json', 'mixture.csv', 'source.csv', 'discrimination.csv', 'result.json', 'run.log', 'model.jags',
   'fit.rds', 'sessionInfo.txt', 'posterior_summary.csv', 'diagnostics.csv', 'trace_global.pdf', 'run_parameters.json',
-  'source_mapping.csv', 'model_mixture.csv', 'model_source.csv', 'model_discrimination.csv',
+  'source_mapping.csv', 'model_mixture.csv', 'model_source.csv', 'model_discrimination.csv', 'notes.md',
 ]);
 export const isAllowedArtifact = (file) => artifactNames.has(file) || /^isospace(?:_[1-4]_[1-4])?\.pdf$/.test(file);
 const sameFile = (a, b) => b && a.dev === b.dev && a.ino === b.ino;
@@ -30,9 +30,19 @@ async function retryFileOperation(operation) {
 }
 
 export async function writeJson(path, value) {
-  await writeFile(`${path}.tmp`, JSON.stringify(value, null, 2));
-  await retryFileOperation(() => rename(`${path}.tmp`, path));
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, JSON.stringify(value, null, 2));
+    await retryFileOperation(() => rename(temporary, path));
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
 }
+
+const inputHash = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
+const notFound = () => Object.assign(new Error('未找到该任务。'), { status: 404 });
+const deletingJob = () => Object.assign(new Error('该任务正在删除。'), { status: 409 });
 
 function describeInput(input) {
   const isotopes = input.isotopes;
@@ -45,10 +55,17 @@ function describeInput(input) {
 }
 
 export class Jobs {
-  constructor(directory, { executable = findRscript(), timeout = 3600000, runtimeDirectory = join(projectRoot, 'r'), environment = rEnvironment({ runtimeDirectory }) } = {}) {
+  constructor(directory, { executable = findRscript(), timeout = 3600000, runtimeDirectory = join(projectRoot, 'r'), environment = rEnvironment({ runtimeDirectory }), onChange } = {}) {
     this.directory = directory; this.executable = executable; this.timeout = timeout;
     this.runtimeDirectory = runtimeDirectory; this.environment = environment;
+    this.onChange = onChange;
     this.items = new Map(); this.queue = []; this.active = null; this.closed = false;
+    this.readLocks = new Map(); this.tombstones = new Map(); this.jobsSeq = 0;
+    this.deleting = new Set(); this.deleteQueue = Promise.resolve();
+  }
+  #bumpSeq() {
+    this.jobsSeq += 1;
+    this.onChange?.();
   }
   async init() {
     await mkdir(this.directory, { recursive: true });
@@ -99,12 +116,44 @@ export class Jobs {
     catch (error) { throw error.code === 'EEXIST' ? lockInUse() : error; }
   }
   async #loadJobs() {
-    for (const id of await readdir(this.directory)) {
+    this.tombstonesPath = join(this.directory, 'tombstones.json');
+    const legacyPath = join(this.directory, '.deleted-jobs.json');
+    let recovered = false;
+    try {
+      const savedTombstones = JSON.parse(await readFile(this.tombstonesPath, 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        recovered = true;
+        return readFile(legacyPath, 'utf8');
+      }));
+      if (savedTombstones && typeof savedTombstones === 'object') {
+        for (const [k, v] of Object.entries(savedTombstones)) {
+          if (validId(v?.id) && typeof v.hash === 'string') this.tombstones.set(k, v);
+        }
+      }
+    } catch (error) {
+      recovered = false;
+      if (error.code !== 'ENOENT') console.warn('无法读取已删除任务标记：', error);
+    }
+    const entries = await readdir(this.directory, { withFileTypes: true });
+    const trash = entries.filter(entry => entry.isDirectory() && entry.name.startsWith('.trash-'));
+    for (const { name } of trash) {
+      const id = name.slice(7, 43);
       if (!validId(id)) continue;
-      const raw = await readFile(join(this.directory, id, 'status.json'), 'utf8').catch(() => 'null');
-      let job;
-      try { job = JSON.parse(raw); }
-      catch (error) { console.warn(`无法读取任务 ${id} 的状态：`, error); continue; }
+      const job = await this.#readStatus(name);
+      if (job?.id === id && job.key && typeof job.hash === 'string' && !this.tombstones.has(job.key)) {
+        this.tombstones.set(job.key, { id, hash: job.hash, deletedAt: new Date().toISOString() });
+        recovered = true;
+      }
+    }
+    if (recovered) await writeJson(this.tombstonesPath, Object.fromEntries(this.tombstones));
+    const deletedIds = new Set([...this.tombstones.values()].map(entry => entry.id));
+    for (const { name: id } of entries.filter(entry => entry.isDirectory())) {
+      if (id.startsWith('.trash-') || deletedIds.has(id)) {
+        await this.#removeDeletedDirectory(join(this.directory, id));
+        continue;
+      }
+      if (!validId(id)) continue;
+      const job = await this.#readStatus(id);
       if (!job || job.id !== id) continue;
       if (!job.datasetName) {
         try { Object.assign(job, describeInput(JSON.parse(await readFile(join(this.directory, id, 'input.json'), 'utf8')))); }
@@ -117,30 +166,117 @@ export class Jobs {
       this.items.set(id, job);
     }
   }
+  async #readStatus(id) {
+    try { return JSON.parse(await readFile(join(this.directory, id, 'status.json'), 'utf8')); }
+    catch (error) {
+      if (error.code !== 'ENOENT') console.warn(`无法读取任务 ${id} 的状态：`, error);
+      return null;
+    }
+  }
+  async #removeDeletedDirectory(directory) {
+    await retryFileOperation(() => rm(directory, { recursive: true, force: true }))
+      .catch(error => console.warn('无法清理已删除任务目录：', error));
+  }
   async save(job) {
     await writeJson(join(this.directory, job.id, 'status.json'), job);
   }
-  async submit(input, key) {
+  async withReadLock(id, fn) {
+    if (this.deleting.has(id)) throw deletingJob();
+    if (!this.items.has(id)) throw notFound();
+    this.readLocks.set(id, (this.readLocks.get(id) ?? 0) + 1);
+    try { return await fn(); }
+    finally {
+      const next = (this.readLocks.get(id) ?? 1) - 1;
+      if (next <= 0) this.readLocks.delete(id);
+      else this.readLocks.set(id, next);
+    }
+  }
+  readInput(id) {
+    return this.withReadLock(id, async () => {
+      const directory = join(this.directory, id);
+      const input = JSON.parse(await readFile(join(directory, 'input.json'), 'utf8'));
+      const notes = input.notes ?? await readFile(join(directory, 'notes.md'), 'utf8').catch(error => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      });
+      return { ...input, datasetId: input.datasetId ?? this.items.get(id).datasetId ?? null, notes };
+    });
+  }
+  async submit(input, key, { datasetId, notes } = {}) {
     if (this.closed) throw Object.assign(new Error('服务正在关闭，请重新启动后提交。'), { status: 503 });
-    const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    const snapshot = { ...input, datasetId: datasetId ?? null, notes: notes ?? '' };
+    const hash = inputHash(snapshot);
+    const deleted = this.tombstones.get(key);
+    if (deleted) {
+      if (deleted.hash !== hash && deleted.hash !== inputHash(input)) throw Object.assign(new Error('相同幂等键不能用于不同输入，请重新发起任务。'), { status: 409 });
+      throw Object.assign(new Error('该幂等键对应的任务已被删除，请使用新的幂等键重新发起任务。'), { status: 410 });
+    }
     const existing = [...this.items.values()].find((j) => j.key === key);
     if (existing) {
-      if (existing.hash !== hash) throw Object.assign(new Error('相同幂等键不能用于不同输入，请重新发起任务。'), { status: 409 });
+      if (this.deleting.has(existing.id)) throw deletingJob();
+      if (existing.hash !== hash &&
+        (existing.hash !== inputHash(input) || inputHash(await this.readInput(existing.id)) !== hash)) {
+        throw Object.assign(new Error('相同幂等键不能用于不同输入，请重新发起任务。'), { status: 409 });
+      }
       return { job: existing, duplicate: true };
     }
     if (this.queue.length >= 30) throw Object.assign(new Error('任务队列已满，请稍后再试。'), { status: 429 });
-    const job = { id: randomUUID(), status: 'queued', createdAt: new Date().toISOString(), key, hash, ...describeInput(input) };
+    const job = {
+      id: randomUUID(), status: 'queued', createdAt: new Date().toISOString(), key, hash,
+      ...(datasetId ? { datasetId } : {}), ...describeInput(input),
+    };
     const dir = join(this.directory, job.id);
     await mkdir(dir);
-    await writeFile(join(dir, 'input.json'), JSON.stringify(input, null, 2));
+    await writeFile(join(dir, 'input.json'), JSON.stringify(snapshot, null, 2));
     await writeFile(join(dir, 'config.json'), JSON.stringify({ isotopes: input.isotopes, seed: input.config.seed,
       mcmc: { chainLength: input.config.iterations, burn: input.config.burn, thin: input.config.thin, chains: input.config.chains } }, null, 2));
     for (const [sheet, name] of [['mixture', 'mixture.csv'], ['sources', 'source.csv'], ['discrimination', 'discrimination.csv']]) await writeFile(join(dir, name), csv(input.tables[sheet]));
+    if (typeof notes === 'string' && notes.trim()) await writeFile(join(dir, 'notes.md'), notes, 'utf8');
     await this.save(job);
     this.items.set(job.id, job); this.queue.push(job);
+    this.#bumpSeq();
     // Submit is serialized by the HTTP handler; execution starts after its durable snapshot exists.
     void this.pump();
     return { job, duplicate: false };
+  }
+  async delete(id) {
+    if (this.closed) throw Object.assign(new Error('服务正在关闭。'), { status: 503 });
+    const job = this.items.get(id);
+    if (!job) throw notFound();
+    if (!['succeeded', 'failed'].includes(job.status) || this.active?.job?.id === id) {
+      throw Object.assign(new Error('运行中或排队中的任务不能删除。'), { status: 409 });
+    }
+    if (this.deleting.has(id)) throw deletingJob();
+    if ((this.readLocks.get(id) ?? 0) > 0) {
+      throw Object.assign(new Error('该任务正在导出或复制，请稍后再试。'), { status: 409 });
+    }
+    this.deleting.add(id);
+    const pending = this.deleteQueue.then(() => this.#deleteJob(job));
+    this.deleteQueue = pending.catch(() => {});
+    try { return await pending; }
+    finally { this.deleting.delete(id); }
+  }
+  async #deleteJob(job) {
+    const { id, key, hash } = job;
+    const directory = join(this.directory, id);
+    const trash = join(this.directory, `.trash-${id}-${randomUUID()}`);
+    // The tombstone is the durable commit point. Startup finishes any interrupted cleanup.
+    if (key) {
+      const entry = { id, hash, deletedAt: new Date().toISOString() };
+      const next = new Map(this.tombstones).set(key, entry);
+      await writeJson(this.tombstonesPath, Object.fromEntries(next));
+      this.tombstones.set(key, entry);
+    }
+    try {
+      await retryFileOperation(() => rename(directory, trash));
+    } catch (error) {
+      if (error.code !== 'ENOENT' && !key) throw error;
+      if (error.code !== 'ENOENT') await this.#removeDeletedDirectory(directory);
+    }
+    this.items.delete(id);
+    this.#bumpSeq();
+    await this.#removeDeletedDirectory(trash);
+    return { deleted: true, id };
   }
   async view(job, includeResult = false) {
     const { key, hash, ...view } = job;
@@ -184,6 +320,7 @@ export class Jobs {
     this.active = { job, child: null };
     try {
       job.status = 'running'; job.startedAt = new Date().toISOString(); await this.save(job);
+      this.#bumpSeq();
       if (this.closed) throw new Error('服务器已关闭，任务被终止。');
       await this.run(job);
       const result = JSON.parse(await readFile(join(this.directory, job.id, 'result.json'), 'utf8'));
@@ -194,6 +331,7 @@ export class Jobs {
     } finally {
       job.finishedAt = new Date().toISOString();
       await this.save(job).catch((error) => console.error('无法保存任务状态', error));
+      this.#bumpSeq();
       this.active = null; void this.pump();
     }
   }
@@ -201,7 +339,7 @@ export class Jobs {
     const dir = join(this.directory, job.id);
     const logPath = join(dir, 'run.log');
     return new Promise((resolve, reject) => {
-      const child = spawn(this.executable, ['--vanilla', join(this.runtimeDirectory, 'worker.R'), dir], { cwd: dir, env: this.environment, windowsHide: true });
+      const child = spawn(this.executable, ['--vanilla', join(this.runtimeDirectory, 'worker.R'), dir], { cwd: dir, env: rChildEnvironment(this.environment), windowsHide: true });
       this.active.child = child;
       let tail = '', timedOut = false;
       let logWrites = Promise.resolve();
@@ -233,6 +371,7 @@ export class Jobs {
       this.closed = true;
       if (this.active?.child) this.stopChild(this.active.child);
       try {
+        await this.deleteQueue;
         for (const job of this.queue.splice(0)) {
           job.status = 'failed'; job.error = '程序已关闭，等待中的任务未执行，请重新提交。'; job.finishedAt = new Date().toISOString();
           await this.save(job);

@@ -15,8 +15,11 @@ await mkdir(sharedOut, { recursive: true });
 
 await cp(join(root, 'index.html'), join(dist, 'index.html'));
 await cp(join(root, 'shared', 'theme.css'), join(assets, 'theme.css'));
-await cp(join(root, 'shared', 'model.mjs'), join(sharedOut, 'model.mjs'));
-await cp(join(root, 'shared', 'data-files.mjs'), join(sharedOut, 'data-files.mjs'));
+for (const entry of await readdir(join(root, 'shared'), { withFileTypes: true })) {
+  if (entry.isFile() && entry.name.endsWith('.mjs')) {
+    await cp(join(root, 'shared', entry.name), join(sharedOut, entry.name));
+  }
+}
 await cp(join(root, 'src', 'style.css'), join(assets, 'style.css'));
 
 for (const entry of await readdir(join(root, 'src'), { withFileTypes: true })) {
