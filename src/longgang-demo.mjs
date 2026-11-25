@@ -13,6 +13,18 @@ export const longgangAssets = {
 };
 
 export function renderLonggangNitrateSection(escapeHtml) {
+  return `<section class="nitrate-extras">
+    <h3>硝酸盐教学示例参考文件</h3>
+    <div class="template-actions">
+      <button id="open-nitrate-field" type="button" class="button primary">打开硝酸盐实测填写</button>
+      <a class="button secondary" href="${escapeHtml(longgangAssets.syntheticSourceUrl)}" download="source_nitrate_SYNTHETIC_means.csv">人工来源 CSV</a>
+      <a class="button secondary" href="${escapeHtml(longgangAssets.syntheticMixtureUrl)}" download="mixture_nitrate_SYNTHETIC.csv">人工混合样 CSV</a>
+      <a class="button secondary" href="${escapeHtml(longgangAssets.syntheticDiscriminationUrl)}" download="discrimination_nitrate_SYNTHETIC.csv">人工分馏 CSV</a>
+    </div>
+  </section>`;
+}
+
+export function renderLonggangFieldSection(escapeHtml) {
   const [head, ...rows] = parseCsv(longgangEvidenceCsv);
   const tableHtml = `<table aria-label="实测双同位素来源草稿，含缺失值">
     <thead><tr>${head.map((c) => `<th scope="col">${escapeHtml(c)}</th>`).join('')}</tr></thead>
@@ -20,16 +32,12 @@ export function renderLonggangNitrateSection(escapeHtml) {
   </table>`;
 
   return `<section class="nitrate-extras">
-    <h3>硝酸盐实测填写与参考文件</h3>
-    <p class="subtle">仅归属硝酸盐教学示例：实测端元尚不完整（NA 为缺失），可点击下方按钮新建或切换至「实测填写草稿」补全数据。</p>
+    <h3>硝酸盐实测端元对照与参考文件</h3>
+    <p class="subtle">NA 表示缺失值，对应实测草稿中的空白单元格。</p>
     <div class="demo-table-scroll">${tableHtml}</div>
     <div class="template-actions">
-      <button id="open-nitrate-field" type="button" class="button primary">打开硝酸盐实测填写</button>
       <a class="button secondary" href="${escapeHtml(longgangAssets.evidenceUrl)}" download="source_nitrate_evidence_INCOMPLETE.csv">下载待补齐来源 CSV</a>
       <a class="button secondary" href="${escapeHtml(longgangAssets.notesUrl)}" download="硝酸盐双同位素数据来源与说明.md">下载来源表与适用说明</a>
-      <a class="button secondary" href="${escapeHtml(longgangAssets.syntheticSourceUrl)}" download="source_nitrate_SYNTHETIC_means.csv">人工来源 CSV</a>
-      <a class="button secondary" href="${escapeHtml(longgangAssets.syntheticMixtureUrl)}" download="mixture_nitrate_SYNTHETIC.csv">人工混合样 CSV</a>
-      <a class="button secondary" href="${escapeHtml(longgangAssets.syntheticDiscriminationUrl)}" download="discrimination_nitrate_SYNTHETIC.csv">人工分馏 CSV</a>
     </div>
   </section>`;
 }

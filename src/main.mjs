@@ -2,7 +2,7 @@ import { createUniver, LocaleType, zhCN, UniverSheetsCorePreset } from './univer
 import * as model from '../shared/model.mjs';
 import { longgangFieldNotes, longgangNitrateNotes, nitrateDemo, nitrateFieldDraft } from '../shared/builtins.mjs';
 import { importTables, toCsv } from '../shared/data-files.mjs';
-import { renderLonggangNitrateSection } from './longgang-demo.mjs';
+import { renderLonggangFieldSection, renderLonggangNitrateSection } from './longgang-demo.mjs';
 import { renderSafeMarkdown } from './markdown.mjs';
 import { createCustomSelector } from './selector.mjs';
 import {
@@ -1644,6 +1644,8 @@ function renderNotesPreview() {
   if (notesDataset.sourceType === 'builtin-nitrate') {
     extraEl.innerHTML = renderLonggangNitrateSection(escapeHtml);
     byId('open-nitrate-field')?.addEventListener('click', () => void openNitrateFieldDataset());
+  } else if (notesDataset.sourceType === 'builtin-field') {
+    extraEl.innerHTML = renderLonggangFieldSection(escapeHtml);
   } else {
     extraEl.innerHTML = '';
   }

@@ -18,6 +18,8 @@ import {
 } from '../src/results-view.mjs';
 import { renderSafeMarkdown } from '../src/markdown.mjs';
 import { filterSelectorItems, nextSelectorIndex } from '../src/selector.mjs';
+import { longgangFieldNotes, longgangNitrateNotes } from '../shared/builtins.mjs';
+import { renderLonggangFieldSection, renderLonggangNitrateSection } from '../src/longgang-demo.mjs';
 
 const escapeHtml = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -238,6 +240,45 @@ test('renderSafeMarkdown escapes XSS payloads and formats markdown blocks cleanl
   assert.match(html, /<br>/);
   assert.match(html, /<ul><li>无序项 1<\/li><li>无序项 2<\/li><\/ul>/);
   assert.match(html, /<ol><li>有序项 A<\/li><li>有序项 B<\/li><\/ol>/);
+});
+
+test('nitrate teaching notes describe the synthetic example and point to field entry', () => {
+  assert.match(longgangNitrateNotes, /δ¹⁵N–NO₃⁻（AIR）.*δ¹⁸O–NO₃⁻（VSMOW）.*‰/);
+  assert.match(longgangNitrateNotes, /SYNTHETIC_Domestic.*SYNTHETIC_Industrial.*SYNTHETIC_Groundwater/);
+  assert.match(longgangNitrateNotes, /均值、SD 和 `n = 4`.*各 4 条人工重复.*混合样共 6 条.*零分馏/);
+  assert.match(longgangNitrateNotes, /验证 MixSIAR 软件流程.*不能据此解释龙岗实测污染来源/);
+  assert.match(longgangNitrateNotes, /硝酸盐双同位素 · 实测填写/);
+  assert.doesNotMatch(longgangNitrateNotes, /7\.072|29\.642|Zou 等|黄颖等/);
+});
+
+test('nitrate field notes identify verified values and the gaps to fill before running', () => {
+  assert.match(longgangFieldNotes, /δ¹⁵N–NO₃⁻（AIR）.*δ¹⁸O–NO₃⁻（VSMOW）.*‰/);
+  assert.match(longgangFieldNotes, /实测端元尚不完整，暂不能计算龙岗贡献率/);
+  assert.match(longgangFieldNotes, /7\.072‰.*29\.642‰.*Zou 等，2026/);
+  assert.match(longgangFieldNotes, /麻雀坑水流域.*7\.60–20\.16‰.*2\.25–25\.39‰.*黄颖等，2023/);
+  assert.match(longgangFieldNotes, /龙岗工业排水与本地入渗水.*硝酸盐双同位素缺失/);
+  assert.match(longgangFieldNotes, /仅生活污水候选填入已核验均值.*其余缺失 SD、n 与工业\/地下水端元保留空值/);
+  assert.match(longgangFieldNotes, /补全混合样、端元统计值与分馏校正后方可运行/);
+  assert.doesNotMatch(longgangFieldNotes, /SYNTHETIC_/);
+});
+
+test('nitrate teaching extras offer field entry and three synthetic CSV downloads', () => {
+  const html = renderLonggangNitrateSection(escapeHtml);
+  assert.match(html, /<button id="open-nitrate-field"[^>]*>打开硝酸盐实测填写<\/button>/);
+  assert.match(html, /href="[^"\n]+\/source_nitrate_SYNTHETIC_means\.csv"[^>]*>人工来源 CSV<\/a>/);
+  assert.match(html, /href="[^"\n]+\/mixture_nitrate_SYNTHETIC\.csv"[^>]*>人工混合样 CSV<\/a>/);
+  assert.match(html, /href="[^"\n]+\/discrimination_nitrate_SYNTHETIC\.csv"[^>]*>人工分馏 CSV<\/a>/);
+  assert.doesNotMatch(html, /Domestic_Septic_Shenzhen_Candidate|下载待补齐来源 CSV|下载来源表与适用说明/);
+});
+
+test('nitrate field extras show the evidence table and two field reference downloads', () => {
+  const html = renderLonggangFieldSection(escapeHtml);
+  assert.match(html, /硝酸盐实测端元对照与参考文件/);
+  assert.match(html, /NA 表示缺失值/);
+  assert.match(html, /<table\b[\s\S]*<td>Domestic_Septic_Shenzhen_Candidate<\/td><td>7\.072<\/td><td>NA<\/td><td>29\.642<\/td>[\s\S]*<\/table>/);
+  assert.match(html, /href="[^"\n]+\/source_nitrate_evidence_INCOMPLETE\.csv"[^>]*>下载待补齐来源 CSV<\/a>/);
+  assert.match(html, /href="[^"\n]+\.md" download="硝酸盐双同位素数据来源与说明\.md">下载来源表与适用说明<\/a>/);
+  assert.doesNotMatch(html, /open-nitrate-field|SYNTHETIC/);
 });
 
 test('filterSelectorItems and nextSelectorIndex support search filtering and wrap-around navigation', () => {

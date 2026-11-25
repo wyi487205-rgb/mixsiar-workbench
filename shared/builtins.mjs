@@ -46,7 +46,16 @@ export const nitrateFieldDraft = {
   config: { ...defaultConfig, iterations: 100000, burn: 50000, thin: 50 },
 };
 
-export const longgangNitrateNotes = `# 龙岗旱季 · 硝酸盐双同位素参考资料
+export const longgangNitrateNotes = `# 硝酸盐双同位素 · 教学示例
+
+\`d15N\` = δ¹⁵N–NO₃⁻（AIR），\`d18O\` = δ¹⁸O–NO₃⁻（VSMOW），单位均为 ‰。
+
+当前预填数值为人工设计。3 个来源端元（\`SYNTHETIC_Domestic\`、\`SYNTHETIC_Industrial\`、\`SYNTHETIC_Groundwater\`）的均值、SD 和 \`n = 4\` 来自各 4 条人工重复。混合样共 6 条，零分馏仅为人工场景假设。
+
+本示例仅用于验证 MixSIAR 软件流程，不能据此解释龙岗实测污染来源。如需查看龙岗旱季文献端元缺口或录入实测数据，请切换至「硝酸盐双同位素 · 实测填写」。
+`;
+
+export const longgangFieldNotes = `# 龙岗旱季 · 硝酸盐双同位素实测填写草稿
 
 \`d15N\` = δ¹⁵N–NO₃⁻（AIR），\`d18O\` = δ¹⁸O–NO₃⁻（VSMOW），单位均为 ‰。实际样品须核对这两个参考标度。
 
@@ -58,15 +67,9 @@ export const longgangNitrateNotes = `# 龙岗旱季 · 硝酸盐双同位素参�
 - **地下水区域参照**：相邻坪山区麻雀坑水流域，2020 年 12 月枯水期。δ¹⁵N 范围 7.60–20.16‰，δ¹⁸O 范围 2.25–25.39‰；配对原始值、SD 和有效 n 待取得。不将范围转成均值和 SD（黄颖等，2023，表 1）。
 - **龙岗工业排水与本地入渗水**：既有和美排口、东江监测井资料只有氮浓度，硝酸盐双同位素缺失。氨氮、水中氧同位素及管内混合水均不能代填本次端元。
 
-## 人工双同位素示例说明
+## 草稿预填与补齐
 
-当前预填数值为人工设计，与上述文献实测值分开。来源 SD 和 n 来自各 4 条人工重复，混合样共 6 条，零分馏仅为人工场景假设，仅用于验证软件流程，不能据此解释龙岗污染来源。
-`;
-
-export const longgangFieldNotes = `# 龙岗旱季 · 硝酸盐双同位素实测填写草稿
-
-- \`d15N\` 对应 δ¹⁵N–NO₃⁻（AIR），\`d18O\` 对应 δ¹⁸O–NO₃⁻（VSMOW），单位 ‰。
-- 仅生活污水候选填入已核验均值（7.072 / 29.642），其余缺失 SD、n 与工业/地下水端元保留空值；补全混合样、端元统计值与分馏校正后方可运行。
+仅生活污水候选填入已核验均值（7.072 / 29.642），其余缺失 SD、n 与工业/地下水端元保留空值。补全混合样、端元统计值与分馏校正后方可运行。
 `;
 
 export const builtinDatasets = [
