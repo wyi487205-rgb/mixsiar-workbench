@@ -42,6 +42,7 @@ function constrainWindow(window, allowed) {
 async function openSettings() {
   if (settingsWindow) { settingsWindow.show(); return; }
   settingsWindow = new BrowserWindow({ width: 760, height: 790, minWidth: 600, minHeight: 650, title: 'MixSIAR · 运行环境设置', parent: mainWindow,
+    backgroundColor: '#f6f7f9',
     webPreferences: { preload: join(ownDirectory, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, partition: 'settings' },
   });
   settingsWindow.setMenu(null);
@@ -55,7 +56,10 @@ function registerSettings() {
     if (!settingsWindow || event.sender !== settingsWindow.webContents || event.senderFrame !== settingsWindow.webContents.mainFrame) throw new Error('拒绝来自其他窗口的设置请求。');
     return callback(...args);
   });
-  handle('settings:load', async () => ({ settings: await readSettings(userData).catch(() => ({ ...defaultSettings })), paths }));
+  handle('settings:load', async () => ({
+    settings: await readSettings(userData).catch(() => ({ ...defaultSettings })), paths,
+    runtime: await service.getRuntimeStatus().catch(() => null),
+  }));
   handle('settings:pick', async (kind) => {
     if (!['rscript', 'rLibrary'].includes(kind)) throw new Error('未知路径类型。');
     const result = await dialog.showOpenDialog(settingsWindow, { title: kind === 'rscript' ? '选择 Rscript.exe' : '选择 R 包库文件夹',
@@ -120,7 +124,7 @@ async function start() {
   await new Promise((resolve, reject) => { service.server.once('error', reject); service.server.listen(0, '127.0.0.1', resolve); });
   origin = `http://127.0.0.1:${service.server.address().port}`;
   await log(`启动 ${app.getVersion()}，Electron ${process.versions.electron} / Node ${process.versions.node}，后端 ${origin}`);
-  mainWindow = new BrowserWindow({ width: 1500, height: 980, minWidth: 1000, minHeight: 720, title: 'MixSIAR Workbench', backgroundColor: '#f5f7f5',
+  mainWindow = new BrowserWindow({ width: 1500, height: 980, minWidth: 1000, minHeight: 720, title: 'MixSIAR Workbench', backgroundColor: '#f6f7f9',
     webPreferences: { preload: join(ownDirectory, 'main-preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true },
   });
   constrainWindow(mainWindow, (url) => { try { return new URL(url).origin === origin; } catch { return false; } });

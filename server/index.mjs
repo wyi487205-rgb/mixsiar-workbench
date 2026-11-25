@@ -2,11 +2,17 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { resolve, join, extname, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Jobs, validId, writeJson } from './jobs.mjs';
+import { Jobs, isAllowedArtifact, validId, writeJson } from './jobs.mjs';
 import { doctor, projectRoot } from './runtime.mjs';
 import { validate, normalize, defaultConfig, sheetNames } from '../shared/model.mjs';
 
 const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
+const mime = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+  '.json': 'application/json; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+  '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8',
+};
 async function body(req, limit = 2) {
   let size = 0; const chunks = [];
   for await (const chunk of req) {
@@ -48,6 +54,7 @@ export async function createApplication({ dataDir = resolve(projectRoot, 'data',
       const url = new URL(req.url, `http://${req.headers.host}`);
       if (req.headers.origin && req.headers.origin !== url.origin) return json(res, 403, { error: '拒绝跨站请求。' });
       if (secretToken && (url.pathname === '/api' || url.pathname.startsWith('/api/')) && req.headers['x-desktop-token'] !== secretToken) return json(res, 403, { error: '此接口仅供当前桌面程序访问。' });
+      const pathname = decodeURIComponent(url.pathname);
       if (url.pathname === '/api/health' && req.method === 'GET') return json(res, 200, { ok: true, runtime: await runtimeStatus, univer: '1.5.0' });
       if (url.pathname === '/api/draft' && req.method === 'GET') {
         await draftWrites;
@@ -88,19 +95,19 @@ export async function createApplication({ dataDir = resolve(projectRoot, 'data',
         const { job, duplicate } = await pending;
         return json(res, duplicate ? 200 : 202, { ...await jobs.view(job), duplicate });
       }
-      const match = url.pathname.match(/^\/api\/jobs\/([^/]+)(?:\/(input|result|files)(?:\/([^/]+))?)?$/);
+      const match = url.pathname.match(/^\/api\/jobs\/([^/]+)(?:\/(input|result|log|files)(?:\/([^/]+))?)?$/);
       if (match && req.method === 'GET') {
         const [, id, action, file] = match;
         const job = validId(id) && jobs.items.get(id);
         if (!job) return json(res, 404, { error: '未找到该任务。' });
         if (!action) return json(res, 200, await jobs.view(job, true));
         if (action === 'input') return json(res, 200, JSON.parse(await readFile(join(dataDir, id, 'input.json'), 'utf8')));
+        if (action === 'log' && !file) return json(res, 200, await jobs.readLog(id));
         if (action === 'result') {
           if (job.status !== 'succeeded') return json(res, 409, { error: '任务尚未成功完成。' });
           return json(res, 200, JSON.parse(await readFile(join(dataDir, id, 'result.json'), 'utf8')));
         }
-        const allowed = ['input.json', 'config.json', 'mixture.csv', 'source.csv', 'discrimination.csv', 'result.json', 'run.log', 'model.jags', 'fit.rds', 'sessionInfo.txt', 'posterior_summary.csv', 'diagnostics.csv', 'trace_global.pdf', 'run_parameters.json', 'source_mapping.csv', 'model_mixture.csv', 'model_source.csv', 'model_discrimination.csv'];
-        if (!allowed.includes(file) && !/^isospace_[1-4]_[1-4]\.pdf$/.test(file ?? '')) return json(res, 404, { error: '文件不可下载。' });
+        if (action !== 'files' || !isAllowedArtifact(file)) return json(res, 404, { error: '文件不可下载。' });
         const bytes = await readFile(join(dataDir, id, file));
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${file}"` }); res.end(bytes); return;
       }
@@ -108,20 +115,21 @@ export async function createApplication({ dataDir = resolve(projectRoot, 'data',
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: '不支持此请求方式。' });
       if (vite) { vite.middlewares(req, res); return; }
       const root = resolve(staticDirectory);
-      let filename = resolve(root, `.${decodeURIComponent(url.pathname)}`);
+      let filename = resolve(root, `.${pathname}`);
       if (filename !== root && !filename.startsWith(root + sep)) return json(res, 403, { error: '无效路径。' });
       if (url.pathname === '/') filename = join(root, 'index.html');
       if (!(await stat(filename)).isFile()) return json(res, 404, { error: '资源不存在。' });
-      const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
       res.writeHead(200, { 'Content-Type': mime[extname(filename)] || 'application/octet-stream' });
       res.end(req.method === 'HEAD' ? undefined : await readFile(filename));
     } catch (error) {
       if (res.headersSent) { res.end(); return; }
+      if (error instanceof URIError) return json(res, 400, { error: '请求路径编码无效。' });
       json(res, error.status || (error.code === 'ENOENT' ? 404 : 500), { error: error.code === 'ENOENT' ? '文件不存在；请确认已构建前端或任务已生成该文件。' : error.message });
     }
   });
   server.requestTimeout = 30000;
   return { server, jobs,
+    getRuntimeStatus: () => runtimeStatus,
     setAcceptingJobs(value) { acceptingJobs = value; return submissions; },
     async setRuntime(options) {
       if (jobs.active || jobs.queue.length) throw new Error('请等待当前模型任务完成。');

@@ -4,9 +4,27 @@ import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const workbenchAppData = () => process.platform === 'win32' && process.env.APPDATA && join(process.env.APPDATA, 'MixSIAR Workbench');
+
+function sortedSubdirectories(directory) {
+  let entries;
+  try { entries = readdirSync(directory, { withFileTypes: true }); }
+  catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return [];
+    throw error;
+  }
+  return entries.filter(entry => entry.isDirectory()).map(entry => entry.name)
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+}
+
 export function rEnvironment({ runtimeDirectory = join(projectRoot, 'r'), library, isolated = false } = {}) {
   const practice = process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'IsotopePractice');
   const libs = (isolated ? [library] : [library, join(runtimeDirectory, 'library'), process.env.R_LIBS_USER, practice && join(practice, 'R-library')]).filter(Boolean);
+  const appData = workbenchAppData();
+  if (!isolated && appData) {
+    const privateLibrary = join(appData, 'r-library');
+    libs.push(privateLibrary, ...sortedSubdirectories(privateLibrary).map(name => join(privateLibrary, name)));
+  }
   const jags = findJagsHome();
   return { ...process.env, MIXSIAR_ISOLATED_LIBRARY: isolated ? '1' : '0', ...(isolated ? { R_LIBS: '', R_LIBS_SITE: '' } : {}), ...(jags ? { JAGS_HOME: jags, PATH: `${join(jags, 'x64', 'bin')}${delimiter}${process.env.PATH || ''}` } : {}), R_LIBS_USER: libs.join(delimiter), LC_ALL: process.platform === 'win32' ? 'English_United States.utf8' : (process.env.LC_ALL || 'C.UTF-8') };
 }
@@ -35,9 +53,11 @@ export function findRscriptCandidates() {
   const candidates = [];
   if (process.env.RSCRIPT) candidates.push(process.env.RSCRIPT);
   if (process.platform === 'win32') {
-    for (const root of [process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'IsotopePractice'), process.env.ProgramFiles && join(process.env.ProgramFiles, 'R')].filter(Boolean)) {
-      if (!existsSync(root)) continue;
-      for (const dir of readdirSync(root).filter((s) => /^R-/.test(s)).sort().reverse()) {
+    const appData = workbenchAppData();
+    const roots = [process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'IsotopePractice'),
+      appData && join(appData, 'runtime'), process.env.ProgramFiles && join(process.env.ProgramFiles, 'R')];
+    for (const root of roots.filter(Boolean)) {
+      for (const dir of sortedSubdirectories(root).filter(name => name.startsWith('R-'))) {
         const candidate = join(root, dir, 'bin', 'Rscript.exe');
         if (existsSync(candidate)) candidates.push(candidate);
       }

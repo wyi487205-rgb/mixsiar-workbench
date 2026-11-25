@@ -1,23 +1,37 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, writeFile, appendFile, open, unlink } from 'node:fs/promises';
+import { readFileSync, statSync, unlinkSync } from 'node:fs';
+import { mkdir, readFile, readdir, rename, writeFile, appendFile, open } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { findRscript, projectRoot, rEnvironment } from './runtime.mjs';
 import { example } from '../shared/model.mjs';
 
 export const validId = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s);
 const csv = (table) => table.map((row) => row.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(',')).join('\n') + '\n';
+const artifactNames = new Set([
+  'input.json', 'config.json', 'mixture.csv', 'source.csv', 'discrimination.csv', 'result.json', 'run.log', 'model.jags',
+  'fit.rds', 'sessionInfo.txt', 'posterior_summary.csv', 'diagnostics.csv', 'trace_global.pdf', 'run_parameters.json',
+  'source_mapping.csv', 'model_mixture.csv', 'model_source.csv', 'model_discrimination.csv',
+]);
+export const isAllowedArtifact = (file) => artifactNames.has(file) || /^isospace(?:_[1-4]_[1-4])?\.pdf$/.test(file);
+const sameFile = (a, b) => b && a.dev === b.dev && a.ino === b.ino;
+const lockInUse = () => new Error('该任务目录已被另一个服务使用。请先关闭原服务；不要同时启动多个实例。');
+
+// Windows file watchers/antivirus can briefly hold a file open.
+async function retryFileOperation(operation) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await operation(); }
+    catch (error) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 5) throw error;
+      await delay(40 * (attempt + 1));
+    }
+  }
+}
 
 export async function writeJson(path, value) {
   await writeFile(`${path}.tmp`, JSON.stringify(value, null, 2));
-  // Windows file watchers/antivirus can briefly hold the old file open.
-  for (let attempt = 0; ; attempt++) {
-    try { await rename(`${path}.tmp`, path); return; }
-    catch (error) {
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 5) throw error;
-      await new Promise((done) => setTimeout(done, 40 * (attempt + 1)));
-    }
-  }
+  await retryFileOperation(() => rename(`${path}.tmp`, path));
 }
 
 function describeInput(input) {
@@ -39,19 +53,58 @@ export class Jobs {
   async init() {
     await mkdir(this.directory, { recursive: true });
     this.lockPath = join(this.directory, '.server.lock');
-    try { this.lock = await open(this.lockPath, 'wx'); }
+    this.lock = await retryFileOperation(() => this.#acquireLock());
+    try {
+      await this.lock.writeFile(String(process.pid));
+      await this.lock.sync();
+      const owned = await this.lock.stat();
+      if (!sameFile(owned, statSync(this.lockPath, { throwIfNoEntry: false }))) throw lockInUse();
+      await this.#loadJobs();
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
+  }
+  async #acquireLock() {
+    try { return await open(this.lockPath, 'wx'); }
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      const pid = Number(await readFile(this.lockPath, 'utf8'));
-      let alive = true;
-      try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') alive = false; }
-      if (alive || !Number.isInteger(pid) || pid <= 0) throw new Error('该任务目录已被另一个服务使用。请先关闭原服务；不要同时启动多个实例。');
-      await unlink(this.lockPath); this.lock = await open(this.lockPath, 'wx');
     }
-    await this.lock.writeFile(String(process.pid));
+    try {
+      let observed = statSync(this.lockPath, { bigint: true });
+      let raw = readFileSync(this.lockPath, 'utf8').trim();
+      if (!raw) {
+        // Another server may have opened the file and still be writing its PID.
+        await delay(40);
+        const current = statSync(this.lockPath, { bigint: true });
+        if (!sameFile(observed, current)) throw lockInUse();
+        observed = current;
+        raw = readFileSync(this.lockPath, 'utf8').trim();
+      }
+      const pid = Number(raw);
+      if (/^\d+$/.test(raw) && pid > 0 && pid <= 0x7fffffff) {
+        let alive = true;
+        try { process.kill(pid, 0); }
+        catch (error) { alive = error.code !== 'ESRCH'; }
+        if (alive) throw lockInUse();
+      }
+      // Recheck the file and remove it without yielding to another local initializer.
+      const current = statSync(this.lockPath, { bigint: true });
+      if (!sameFile(observed, current) || observed.size !== current.size || observed.mtimeNs !== current.mtimeNs) throw lockInUse();
+      unlinkSync(this.lockPath);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    try { return await open(this.lockPath, 'wx'); }
+    catch (error) { throw error.code === 'EEXIST' ? lockInUse() : error; }
+  }
+  async #loadJobs() {
     for (const id of await readdir(this.directory)) {
       if (!validId(id)) continue;
-      const job = JSON.parse(await readFile(join(this.directory, id, 'status.json'), 'utf8').catch(() => 'null'));
+      const raw = await readFile(join(this.directory, id, 'status.json'), 'utf8').catch(() => 'null');
+      let job;
+      try { job = JSON.parse(raw); }
+      catch (error) { console.warn(`无法读取任务 ${id} 的状态：`, error); continue; }
       if (!job || job.id !== id) continue;
       if (!job.datasetName) {
         try { Object.assign(job, describeInput(JSON.parse(await readFile(join(this.directory, id, 'input.json'), 'utf8')))); }
@@ -91,8 +144,38 @@ export class Jobs {
   }
   async view(job, includeResult = false) {
     const { key, hash, ...view } = job;
-    if (includeResult && job.status === 'succeeded') view.result = JSON.parse(await readFile(join(this.directory, job.id, 'result.json'), 'utf8'));
+    if (includeResult) {
+      const directory = join(this.directory, job.id);
+      if (job.status === 'succeeded') view.result = JSON.parse(await readFile(join(directory, 'result.json'), 'utf8'));
+      const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+      view.artifacts = entries.filter(entry => entry.isFile() && isAllowedArtifact(entry.name)).map(entry => entry.name).sort();
+    }
     return view;
+  }
+  async readLog(id, maxBytes = 65536) {
+    let file;
+    try { file = await open(join(this.directory, id, 'run.log'), 'r'); }
+    catch (error) {
+      if (error.code === 'ENOENT') return { exists: false, text: '', truncated: false, bytes: 0 };
+      throw error;
+    }
+    try {
+      const { size } = await file.stat();
+      const offset = Math.max(0, size - maxBytes);
+      const buffer = Buffer.alloc(size - offset);
+      let end = 0;
+      while (end < buffer.length) {
+        const { bytesRead } = await file.read(buffer, end, buffer.length - end, offset + end);
+        if (!bytesRead) break;
+        end += bytesRead;
+      }
+      let start = 0;
+      // A truncated tail may start halfway through a UTF-8 character.
+      if (offset > 0) while (start < end && (buffer[start] & 0xc0) === 0x80) start++;
+      return { exists: true, text: buffer.toString('utf8', start, end), truncated: offset > 0, bytes: end - start };
+    } finally {
+      await file.close();
+    }
   }
   async pump() {
     if (this.active || this.closed) return;
@@ -116,21 +199,24 @@ export class Jobs {
   }
   run(job) {
     const dir = join(this.directory, job.id);
+    const logPath = join(dir, 'run.log');
     return new Promise((resolve, reject) => {
       const child = spawn(this.executable, ['--vanilla', join(this.runtimeDirectory, 'worker.R'), dir], { cwd: dir, env: this.environment, windowsHide: true });
       this.active.child = child;
       let tail = '', timedOut = false;
       let logWrites = Promise.resolve();
-      const capture = (chunk) => {
-        const str = chunk.toString(); tail = (tail + str).slice(-3000);
-        logWrites = logWrites.then(() => appendFile(join(dir, 'run.log'), str));
+      const capture = (text) => {
+        tail = (tail + text).slice(-3000);
+        logWrites = logWrites.then(() => retryFileOperation(() => appendFile(logPath, text)))
+          .catch(error => console.warn(`无法写入任务 ${job.id} 的日志：`, error));
       };
-      child.stdout.on('data', capture); child.stderr.on('data', capture);
+      child.stdout.setEncoding('utf8').on('data', capture);
+      child.stderr.setEncoding('utf8').on('data', capture);
       const timer = setTimeout(() => { timedOut = true; this.stopChild(child); }, this.timeout);
       child.on('error', (error) => { clearTimeout(timer); reject(new Error(`无法启动 Rscript：${error.message}。请检查 R/JAGS 设置，开发模式可运行 pnpm run doctor。`)); });
       child.on('close', async (code) => {
         clearTimeout(timer);
-        try { await logWrites; } catch (error) { reject(new Error(`无法写入任务日志：${error.message}`)); return; }
+        await logWrites;
         if (timedOut) reject(new Error('计算超过1小时限制，进程已终止。请调整采样参数后重试。'));
         else if (this.closed) reject(new Error('服务器已关闭，任务被终止。'));
         else if (code !== 0) reject(new Error(`Rscript 退出码 ${code}。${tail}`));
@@ -153,7 +239,12 @@ export class Jobs {
         }
         while (this.active) await new Promise((done) => setTimeout(done, 20));
       } finally {
-        await this.lock?.close(); await unlink(this.lockPath).catch(() => {});
+        if (this.lock) {
+          const owned = await this.lock.stat().finally(() => this.lock.close());
+          try {
+            if (sameFile(owned, statSync(this.lockPath, { throwIfNoEntry: false }))) unlinkSync(this.lockPath);
+          } catch {}
+        }
       }
     })();
     return this.closePromise;
