@@ -86,6 +86,7 @@ byId('app').innerHTML = `
       <button id="stage-tab-results" class="stage-tab" role="tab" aria-selected="false" aria-controls="stage-results" tabindex="-1">
         03 结果与诊断
         <span id="results-tab-dot" class="status-dot" hidden aria-hidden="true"></span>
+        <span id="results-tab-sr" class="sr-only"></span>
       </button>
     </nav>
     <div class="topbar-actions">
@@ -486,45 +487,26 @@ async function commitEditingCell() {
 async function switchStage(nextStage, { resultSubtab } = {}) {
   if (nextStage === activeStage && (!resultSubtab || resultSubtab === activeResultSubtab)) return true;
 
-  if (nextStage === 'config') {
-    attachSheetToSlot('input-sheet-slot');
-    if (sheetMode === 'result' && savedInputSnapshot) {
-      mountWorkbook(savedInputSnapshot, false);
-      sheetMode = 'input';
+  const targetSub = nextStage === 'results' ? (resultSubtab ?? activeResultSubtab) : activeResultSubtab;
+  const needLeaveInput =
+    sheetMode === 'input' && (nextStage === 'run' || nextStage === 'results');
+
+  if (needLeaveInput) {
+    if (!(await commitEditingCell())) return false;
+    await draftScheduler.flush();
+    if (nextStage === 'results' && targetSub === 'sheet' && resultJob?.result) {
+      savedInputSnapshot = workbook.save();
     }
-  } else if (nextStage === 'run') {
-    if (sheetMode === 'input') {
-      if (!(await commitEditingCell())) return false;
-      await draftScheduler.flush();
-      parkSheetOffstage();
-    } else {
-      parkSheetOffstage();
-    }
-  } else if (nextStage === 'results') {
-    const targetSub = resultSubtab ?? activeResultSubtab;
-    if (targetSub === 'sheet' && resultJob?.result) {
-      if (sheetMode === 'input') {
-        if (!(await commitEditingCell())) return false;
-        await draftScheduler.flush();
-        savedInputSnapshot = workbook.save();
-      }
-      attachSheetToSlot('result-sheet-slot');
-      if (sheetMode !== 'result' || renderedResultJobId !== resultJob.id) {
-        mountWorkbook(buildResultWorkbook(resultJob), true);
-        renderedResultJobId = resultJob.id;
-        sheetMode = 'result';
-      }
-    } else {
-      if (sheetMode === 'input') {
-        if (!(await commitEditingCell())) return false;
-        await draftScheduler.flush();
-      }
-      parkSheetOffstage();
-    }
-    if (resultSubtab) activeResultSubtab = resultSubtab;
+  }
+
+  // Park offstage BEFORE hiding any ancestor panel so #sheet-host never enters display:none
+  if (nextStage === 'run' || (nextStage === 'results' && !(targetSub === 'sheet' && resultJob?.result))) {
+    parkSheetOffstage();
   }
 
   activeStage = nextStage;
+  if (nextStage === 'results' && resultSubtab) activeResultSubtab = resultSubtab;
+
   for (const st of ['config', 'run', 'results']) {
     const selected = st === activeStage;
     byId(`stage-tab-${st}`).setAttribute('aria-selected', String(selected));
@@ -539,6 +521,25 @@ async function switchStage(nextStage, { resultSubtab } = {}) {
       byId(`result-${sub}-panel`).hidden = !sel;
     }
   }
+
+  // Attach & mount AFTER the destination panel is visible so Univer measures real dimensions
+  if (activeStage === 'config') {
+    attachSheetToSlot('input-sheet-slot');
+    if (sheetMode === 'result' && savedInputSnapshot) {
+      mountWorkbook(savedInputSnapshot, false);
+      sheetMode = 'input';
+    }
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  } else if (activeStage === 'results' && activeResultSubtab === 'sheet' && resultJob?.result) {
+    attachSheetToSlot('result-sheet-slot');
+    if (sheetMode !== 'result' || renderedResultJobId !== resultJob.id) {
+      mountWorkbook(buildResultWorkbook(resultJob), true);
+      renderedResultJobId = resultJob.id;
+      sheetMode = 'result';
+    }
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+
   return true;
 }
 
@@ -994,12 +995,15 @@ function renderJobList() {
 function setResultJob(job) {
   resultJob = job;
   const dot = byId('results-tab-dot');
+  const sr = byId('results-tab-sr');
   if (job?.result) {
     dot.hidden = false;
     const isReview = job.result.convergence?.status === 'needs_review' || (job.result.convergence?.warnings?.length ?? 0) > 0;
     dot.className = `status-dot ${isReview ? 'needs_review' : 'passed'}`;
+    if (sr) sr.textContent = isReview ? '（需复核）' : '（筛查通过）';
   } else {
     dot.hidden = true;
+    if (sr) sr.textContent = '';
   }
   renderResultsStage();
 }
@@ -1134,8 +1138,9 @@ async function refreshHealth() {
     const res = await apiJson('/api/health');
     const rt = res.runtime ?? res.environment ?? res;
     const versions = rt.runtime ?? rt;
+    const rVer = String(versions.R ?? '').match(/\d+\.\d+(?:\.\d+)?/)?.[0] ?? String(versions.R ?? '');
     const text = versions.MixSIAR
-      ? `R ${versions.R ?? ''} · MixSIAR ${versions.MixSIAR}`.replace(/^R  · /, '')
+      ? `R ${rVer} · MixSIAR ${versions.MixSIAR}`.replace(/^R  · /, '')
       : rt.ok === false
         ? '运行环境未就绪'
         : '后端已连接';

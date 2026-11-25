@@ -33,7 +33,8 @@ function renderActiveRuntimeCard(runtimeResult) {
   if (runtimeResult.ok) {
     card.dataset.state = 'ready';
     badge.textContent = '已就绪';
-    summary.textContent = `R ${versions.R ?? '未知'} · JAGS ${versions.JAGS ?? '未知'} · MixSIAR ${versions.MixSIAR ?? '未知'}`;
+    const rVer = String(versions.R ?? '').match(/\d+\.\d+(?:\.\d+)?/)?.[0] ?? String(versions.R ?? '未知');
+    summary.textContent = `R ${rVer} · JAGS ${versions.JAGS ?? '未知'} · MixSIAR ${versions.MixSIAR ?? '未知'}`;
   } else {
     card.dataset.state = 'warning';
     badge.textContent = '未就绪';
