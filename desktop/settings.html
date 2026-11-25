@@ -18,6 +18,13 @@
     </header>
     <main id="settings-main" tabindex="-1">
       <p class="intro">适用于 Windows 11 x64。点击“一键安装并验证”，自动检测并补齐 R、JAGS 和所需 R 包，保存路径并运行真实示例。需要联网；Windows 授权窗口须由您确认。</p>
+      <section id="active-runtime-card" class="runtime-card" hidden>
+        <div class="runtime-card-head">
+          <strong>当前生效运行环境</strong>
+          <span id="active-runtime-badge" class="runtime-badge">检测中</span>
+        </div>
+        <p id="active-runtime-summary" class="runtime-summary"></p>
+      </section>
       <form id="settings-form">
         <fieldset id="environment-fields">
           <legend>高级路径设置（通常留空）</legend>
@@ -30,15 +37,15 @@
         </fieldset>
         <div class="actions"><button id="test-environment" type="button" class="secondary">检查环境</button><button id="install-packages" type="button" class="primary">一键安装并验证</button><button id="save-settings" type="submit" class="secondary">保存设置</button></div>
       </form>
-      <div id="status" class="status" role="status" aria-live="polite" aria-atomic="true">正在读取设置…</div>
+      <div id="status" class="status" data-state="info" role="status" aria-live="polite" aria-atomic="true">正在读取设置…</div>
       <pre id="runtime-detail" class="runtime-detail" tabindex="0" aria-label="环境检查详情" hidden></pre>
       <section class="help">
         <h2>首次使用</h2>
         <ol>
           <li>点击“一键安装并验证”。已有兼容组件会复用；缺少时自动下载 R 4.5.3、JAGS 4.3.2 和 R 包。保持网络连接，通常需要数分钟。</li>
           <li>若 Windows 弹出 JAGS 安装授权，核对来源后允许；取消后可重试，不会卸载原有 R/JAGS。公司电脑策略阻止时请联系管理员。</li>
-          <li>显示“验证成功”后，路径已立即生效。回到主窗口查看真实示例结果；短链结果仅验证流程，仍须检查收敛提示。</li>
-          <li>使用主窗口“导入自有数据”下载模板、选择文件，然后检查数据并运行模型。</li>
+          <li>显示“验证成功”后，路径已立即生效。回到主窗口的「03 结果与诊断」查看真实示例结果；短链结果仅验证流程，仍须检查收敛提示。</li>
+          <li>使用主窗口「01 数据与配置」→「导入 / 模板」下载模板、选择文件，然后检查数据并运行模型。</li>
         </ol>
         <p>R 与 R 包写入应用用户目录，JAGS 使用当前用户安装。环境准备完成后无需联网。下方记录任务和日志位置；安装失败会说明当前步骤与下一步操作。</p>
       </section>
