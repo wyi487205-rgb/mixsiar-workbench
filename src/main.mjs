@@ -15,7 +15,7 @@ import {
 } from './state.mjs';
 import { renderResultOverviewHtml, renderDiagnosticsTable } from './results-view.mjs';
 
-const { sheetNames, defaultConfig, example, headers, validate } = model;
+const { sheetNames, defaultConfig, example, headers, hasSyntheticLabels, validate } = model;
 const computeMcmcSummary =
   typeof model.computeMcmcSummary === 'function' ? model.computeMcmcSummary : fallbackComputeMcmcSummary;
 
@@ -139,7 +139,7 @@ byId('app').innerHTML = `
                   <span id="notes-dot" class="notes-dot" hidden aria-hidden="true"></span>
                   <span>数据说明资料</span>
                 </button>
-                <span id="field-draft-badge" class="field-draft-badge" hidden>文献候选草稿 · 缺测与代表性待核实</span>
+                <span id="field-draft-badge" class="field-draft-badge" hidden>实测草稿 · 待核对代表性</span>
               </div>
               <div class="button-group">
                 <button id="import-open-button" type="button" class="button quiet" aria-haspopup="dialog">导入 / 模板</button>
@@ -969,7 +969,7 @@ function applyCurrentDataset() {
   byId('field-draft-badge').hidden = currentDataset.sourceType !== 'builtin-field';
   byId('notes-dot').hidden = !(currentDataset.notes && currentDataset.notes.trim().length > 0);
   byId('field-notice').textContent =
-    currentDataset.sourceType === 'builtin-field' ? '请核对点位和资料来源，并补全混合样、端元和分馏设置后运行。' : '';
+    currentDataset.sourceType === 'builtin-field' ? '请录入实测混合样，核对采样点位、端元和分馏设置后运行。' : '';
   byId('issues').hidden = true;
   byId('submit-error').hidden = true;
   byId('draft-status').textContent = `已加载 · v${currentDataset.revision}`;
@@ -2249,7 +2249,7 @@ async function handleImport(isJson) {
     if (issues.length) {
       throw new Error(issues.map((i) => `${sheetNames[i.sheet] ?? '模型配置'} ${columnLetters(i.column)}${i.row}：${i.message}`).join('；'));
     }
-    const isSynthetic = parsed.tables.sources.slice(1).some((r) => /^SYNTHETIC_/i.test(String(r[0])));
+    const isSynthetic = hasSyntheticLabels(parsed.tables);
     const fileName = byId(isJson ? 'file-json' : 'file-mixture').files?.[0]?.name ?? '导入数据';
     const baseName = fileName.replace(/\.(csv|json)$/i, '') || fileName;
     const datasetName = (isSynthetic ? `人工示例 · ${baseName}` : baseName).slice(0, 200);
@@ -2281,7 +2281,7 @@ async function handleImport(isJson) {
     lastDialogTrigger = byId('validate-button');
     byId('import-dialog').close();
     byId('draft-status').textContent = `已导入 ${datasetName}`;
-    byId('field-notice').textContent = '已导入自有数据，请点击「检查数据」核对后运行。';
+    byId('field-notice').textContent = isSynthetic ? '已导入人工示例，仅用于验证流程。' : '已导入自有数据，请点击「检查数据」核对后运行。';
   } catch (err) {
     statusEl.dataset.state = 'error';
     statusEl.textContent = `导入失败：${err.message}。请按模板修正后重新选择文件；当前表格未被替换。`;

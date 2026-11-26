@@ -29,6 +29,11 @@ export function headers(isotopes) {
   return { mixture: ['Sample', ...isotopes], sources: ['Source', ...moments, 'n'], discrimination: ['Source', ...moments] };
 }
 
+export function hasSyntheticLabels(tables) {
+  return Object.keys(sheetNames).some((sheet) =>
+    tables[sheet].slice(1).some((row) => /^(?:SYNTHETIC_|DEMO_LG\d+)/i.test(row[0])));
+}
+
 const blank = (v) => v === null || v === undefined || (typeof v === 'string' && !v.trim());
 const numeric = (v) => typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v.trim()) && Number.isFinite(Number(v));
 const mcmcRanges = [['iterations', 100, 300000], ['burn', 0, 299999], ['thin', 1, 1000], ['chains', 2, 4], ['seed', 1, 2147483647]];

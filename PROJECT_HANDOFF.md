@@ -18,7 +18,7 @@ MixSIAR Workbench v0.2.1 是面向 Windows 11 x64 的稳定同位素混合模型
 - 前端使用 TypeScript 5.9.3、Vite 7.2.2 和 Univer Sheets 1.5.0。React、React DOM 19.2.0 和 RxJS 7.8.2 在依赖中，应用入口使用 TypeScript 和原生 DOM。
 - Electron 45.3.2 复用 Node 内置 HTTP 后端。任务存储采用本地文件，计算由独立 R 子进程完成。electron-builder 26.18.0 生成 Windows x64 NSIS 安装器，R/JAGS 由本机环境或首次安装向导提供。
 - 当前模型为所有混合样本共享同一组全局来源比例的基础混合模型，使用 `means` 来源、Dirichlet(1,…,1) 先验、残差与过程误差。输入支持 UTF-8 CSV 和整套 JSON。复杂协变量、随机效应、浓度依赖、Excel 工作簿转换及远程多人服务均未实现。
-- 龙岗旱季硝酸盐案例处于数据准备阶段。历史输入核查、文献端元筛选和情景设计已有记录，目标管段实测混合样、完整基准端元和分馏依据仍缺。现有人工示例只用于验证软件流程。
+- 龙岗旱季硝酸盐案例处于数据准备阶段。组会示例已使用珠三角 A2 区域代理端元和零分馏基线。六条演示混合样只用于验证软件流程，龙岗目标管段的本地混合样、端元与过程依据仍待补采。
 
 ## 文件清单
 
@@ -37,7 +37,7 @@ MixSIAR Workbench v0.2.1 是面向 Windows 11 x64 的稳定同位素混合模型
 | 路径 | 用途 |
 | --- | --- |
 | `src/main.ts`、`src/style.css` | 工作簿与视图入口，处理校验定位、数据集切换、草稿、导入、任务轮询、历史及复跑，附主界面样式 |
-| `src/longgang-demo.ts` | 龙岗数据说明弹窗，读取 `outputs/longgang-nitrate-isotopes/` 的 CSV 和来源说明。导出人工三表及含缺测项的实测草稿 |
+| `src/longgang-demo.mjs` | 龙岗数据说明弹窗，提供 A2 演示三表、对照端元及来源说明的下载 |
 | `shared/model.mjs`、`shared/data-files.mjs`、`shared/theme.css` | 三表结构、教学样本、MCMC 约束与校验归一化，CSV 解析和导出，主界面与设置页共享主题 |
 | `server/index.mjs`、`server/jobs.mjs`、`server/runtime.mjs` | HTTP/草稿/静态文件接口，任务写盘与队列及 R 子进程管理，R/JAGS 查找和运行环境探测 |
 | `desktop/main.mjs`、`desktop/main-preload.cjs` | Electron 生命周期、窗口/菜单、启动本地服务，向主界面提供受限安装向导桥接 |
@@ -60,10 +60,9 @@ MixSIAR Workbench v0.2.1 是面向 Windows 11 x64 的稳定同位素混合模型
 | `docs/verification.md`、`docs/desktop-validation.md` | 早期网页版、R worker、桌面打包与安装的验证记录 |
 | `docs/ui-refinement.md`、`docs/onboarding-validation.md`、`docs/runtime-installer-sources.md` | 0.1.1 界面与可访问性、0.2.0 安装与导入验证、固定下载证据 |
 | `templates/mixture.csv`、`templates/sources.csv`、`templates/discrimination.csv`、`templates/mixsiar-template.json`、`templates/填写说明.md` | 可下载的人工三表、整套输入与填表规则 |
-| `outputs/longgang-nitrate-isotopes/mixture_nitrate_SYNTHETIC.csv`、`outputs/longgang-nitrate-isotopes/source_nitrate_SYNTHETIC_means.csv`、`outputs/longgang-nitrate-isotopes/discrimination_nitrate_SYNTHETIC.csv` | 应用载入的人工硝酸盐三表，6 个混合样、3 类来源 |
-| `outputs/longgang-nitrate-isotopes/nitrate_SYNTHETIC_workbench.json`、`outputs/longgang-nitrate-isotopes/source_nitrate_SYNTHETIC_raw.csv` | 同一示例的整套工作台输入，以及每类 4 条人工端元重复值，用于核对 means 汇总 |
-| `outputs/longgang-nitrate-isotopes/source_nitrate_evidence_INCOMPLETE.csv`、`outputs/longgang-nitrate-isotopes/硝酸盐双同位素数据来源与说明.md` | 文献证据草稿与数据来源，供实测填写入口使用 |
-| `outputs/longgang-nitrate-isotopes/验证记录.md`、`outputs/longgang-nitrate-isotopes/龙岗硝酸盐端元敏感性分析.md`、`outputs/longgang-nitrate-isotopes/龙岗区其他双同位素参考范围补充检索.md` | 历史导入验证、实测缺口与替换情景、本地数据补检及档案线索 |
+| `outputs/longgang-nitrate-isotopes/` 下的 `mixture_nitrate_PRD_A2_demo.csv`、`sources_A2_prd_southchina.csv`、`discrimination_baseline_zero.csv` | 内置硝酸盐示例三表，6 条流程演示模拟混合样、3 类区域代理来源 |
+| 同目录下的 `sources_A1_synthesized_longgang.csv`、`sources_A1b_synthesized_with_NF.csv`、`sources_A3_global_canonical.csv`、`discrimination_denitrification_sensitivity.csv` | 三套端元对照与反硝化分馏敏感性情景 |
+| `outputs/longgang-nitrate-isotopes/硝酸盐双同位素数据来源与说明.md` | 来源、适用条件、本地实测缺口及导入说明 |
 | `outputs/longgang-dry-season-mixsiar/source_longgang_dry_demo.csv`、`outputs/longgang-dry-season-mixsiar/mixture_synthetic_demo.csv`、`outputs/longgang-dry-season-mixsiar/数据来源表与导入说明.md` | 旧版氨氮浓度导入演示、测量出处与适用边界。可在 R 版 MixSIAR 读取，现有工作台的同位素字段规则要求 `d` 开头 |
 
 ### 本机目录与二进制
@@ -83,7 +82,7 @@ MixSIAR Workbench v0.2.1 是面向 Windows 11 x64 的稳定同位素混合模型
 ## 入口与主要流程
 
 1. **启动。** 桌面由 `desktop/main.mjs` 创建 `server/index.mjs#createApplication`，监听 `127.0.0.1` 的随机端口，加载 `dist/`，由主进程为 API 请求注入启动时生成的令牌。独立网页由同一后端的 CLI 启动，开发模式挂载 Vite 中间件，默认地址 `http://127.0.0.1:3000`。
-2. **编辑和保存。** `src/main.ts` 在检查或运行前提交正在编辑的单元格。CSV 由 `shared/data-files.mjs` 读取，前后端都使用 `shared/model.mjs`。草稿以数据集为键，前端保留 localStorage 缓存，同时写入任务目录下 `workbench-draft.json`。服务根据 `updatedAt` 拒绝旧写入，因此桌面更换端口后仍可恢复。首次选择实测填写时，尝试取回最近一条未标记为人工的双同位素硝酸盐历史输入，随后提示核对点位。找不到时载入缺测草稿。
+2. **编辑和保存。** `src/main.mjs` 在检查或运行前提交正在编辑的单元格。CSV 由 `shared/data-files.mjs` 读取，前后端都使用 `shared/model.mjs`。数据集保存在任务目录下的 `datasets/`，版本冲突通过 `expectedRevision` 检查。打开实测填写时续填已有草稿，首次创建时载入 A2 端元、零分馏基线和混合样表头。
 3. **提交和计算。** `POST /api/jobs` 校验输入并按幂等键去重。服务先保存 UUID 目录下的输入、配置与三表，再排队启动 `Rscript --vanilla r/worker.R <任务目录>`。任务目录有独占锁，串行运行，最多 30 个等待任务，每个任务最长 1 小时。重启会把遗留运行中或排队任务标为失败，保留原输入供复跑。
 4. **查看和复跑。** R worker 以安全 ID 建模并保存来源名映射，产出 `result.json`、`model.jags`、`fit.rds`、`sessionInfo.txt`、参数、CSV、轨迹和同位素空间 PDF 等。前端读取成功结果生成只读工作簿。历史复跑读取原 `input.json` 生成新任务。排查失败时先读该任务的 `status.json` 和 `run.log`。
 5. **准备运行环境。** 桌面设置检查当前路径。向导暂停提交，复用兼容组件或补齐 R/JAGS/包，经真实微型采样和整套教学任务验证后保存设置。向导切换环境会即时生效，手动保存高级路径在下次启动生效。安装过程、候选路径和子进程环境分别见 `desktop/setup-runtime.mjs`、`server/runtime.mjs`。
@@ -95,8 +94,8 @@ MixSIAR Workbench v0.2.1 是面向 Windows 11 x64 的稳定同位素混合模型
 | 基础网页和真实模型 | `src/`、`shared/`、`server/`、`r/` 实现了三表、校验、异步队列、真实 R/JAGS 和可复现输出。历史记录已验证真实 HTTP、标签映射、同种子复现和结果表只读。Windows JSON 落盘占用使用重试，Vite 忽略运行数据目录。见 `docs/verification.md` |
 | 0.1.0 桌面封装，0.1.1 界面精修 | `desktop/` 复用 HTTP 与 R worker，以沙箱、preload 和本地令牌保护桌面 API。共享主题、焦点、方向键、状态播报及减少动效见 `DESIGN.md`、`docs/desktop-architecture.md`、`docs/desktop-validation.md`、`docs/ui-refinement.md` |
 | 0.2.0 安装向导与导入 | 固定下载 R 4.5.3 和 JAGS 4.3.2，安装器与缓存均验证 SHA256。按 R 次版本隔离包库，复用兼容依赖，安装后立即切换环境并运行教学模型。CSV/JSON 使用公共校验。此前已在开发机新装私有 R 4.5.3 和包库、复用 JAGS 并运行成功。见 `desktop/setup-runtime.mjs`、`r/install.R`、`templates/`、`docs/onboarding-validation.md` |
-| 0.2.1 示例、草稿、复跑 | `src/main.ts` 与 `src/longgang-demo.ts` 支持切换碳氮、硝酸盐、实测填写及导入草稿。切换同步三表及配置，历史记录提供数据集名称和复跑。草稿服务和旧任务兼容在 `server/index.mjs`、`server/jobs.mjs`，过期写入有回归测试。README 及本地回归报告记录 19 项打包目录版验证通过，历史硝酸盐复跑见 README |
-| 龙岗数据准备 | 目前有浓度演示归档、人工双同位素三表、文献证据草稿、补充检索和逐类替换设计。现有记录的硝酸盐运行输入来自人工三表，实测情景运行数为 0。见 `outputs/longgang-nitrate-isotopes/` 的验证、来源和敏感性说明 |
+| 0.2.1 示例、草稿、复跑 | `src/main.mjs` 与 `src/longgang-demo.mjs` 支持切换碳氮、硝酸盐、实测填写及导入草稿。切换同步三表及配置，历史记录提供数据集名称和复跑。草稿服务和旧任务兼容在 `server/index.mjs`、`server/jobs.mjs`，过期写入有回归测试。README 及本地回归报告记录 19 项打包目录版验证通过，历史硝酸盐复跑见 README |
+| 龙岗数据准备 | 已有珠三角 A2 区域代理、三套端元对照、两套分馏设置和六条流程演示模拟混合样。龙岗目标管段实测数据待补。见 `outputs/longgang-nitrate-isotopes/` 的数据来源与说明 |
 
 旧验证文档中“输入未自动保存”是相应历史版本的限制。0.2.1 的现行行为以 `src/main.ts`、`server/index.mjs`、`tests/api.test.mjs` 和 README 为准。较早文档中的 19、24 或 30 项测试是当时的计数，本次为 31 项。
 
@@ -108,7 +107,7 @@ MixSIAR Workbench v0.2.1 是面向 Windows 11 x64 的稳定同位素混合模型
 
 | 优先级 | 待办或已知问题 | 相关文件与可执行的第一步 |
 | --- | --- | --- |
-| P0 · 实测分析 | 取得目标管段旱季混合样并核对候选来源 | 从 `outputs/longgang-nitrate-isotopes/龙岗硝酸盐端元敏感性分析.md` 的采样列表整理数据接收表。先核对是否已有点位、日期、独立配对 `d15N/d18O`、标度、检测方法及同批 NO₃⁻-N。优先补本地生活污水，同时补工业排水与实际入渗地下水 |
+| P0 · 实测分析 | 取得目标管段旱季混合样并核对候选来源 | 从 `outputs/longgang-nitrate-isotopes/硝酸盐双同位素数据来源与说明.md` 的实测缺口表整理数据接收表。先核对是否已有点位、日期、独立配对 `d15N/d18O`、标度、检测方法及同批 NO₃⁻-N。优先补本地生活污水，按片区补工业排水与实际入渗地下水 |
 | P0 · 桌面发行 | 干净 Windows 11 x64 缺失 R/JAGS、JAGS/UAC 分支未实机验证，安装器签名未配置 | 用全新 VM 快照启动 0.2.1 NSIS 产物，标准用户依次验证授权取消和允许、向导安装、真实模型、重启及日志。证据对照 `docs/onboarding-validation.md`、`electron-builder.yml`，签名方案状态未确认 |
 | P1 · 敏感性分析 | B0 输入未齐，W1、W2、G1、I1 均待满足启用条件 | 按 `templates/填写说明.md` 新建实测三表并保留原证据 CSV。确认端元与分馏后，先画校正后的双同位素空间图，核对混合范围、重叠与可识别性，再以 B0 的同一设置逐类替换 |
 | P1 · 打包复现 | 暂存脚本覆盖复制，当前目录版 ASAR 有旧静态资源残留 | 读 `scripts/stage-desktop.mjs` 和 `electron-builder.yml`，在全新工作目录按锁文件构建，比较 `dist/index.html` 及 ASAR 资源清单，再运行 `verify:desktop`。完成后更新校验清单 |
@@ -158,7 +157,7 @@ pnpm desktop:dist
 | 本机版本与环境 | Windows 11 x64 build 22000、Node.js 24.22.3、pnpm 11.25.0。`pnpm run doctor` 通过，实际使用 R 4.6.2、JAGS 4.3.2、MixSIAR 3.1.12、rjags 4.18、R2jags 0.8.9、coda 0.19.4.1、jsonlite 2.0.0 |
 | `pnpm test`、`pnpm build` | 31 项通过、0 失败、0 跳过。TypeScript 与 Vite 构建通过，仍有上游 `use client` 和大 chunk 提示，主 JS 约 6.72 MB、gzip 约 1.70 MB |
 | `node r/smoke.mjs` | 通过真实采样、同种子复现、Unicode/数字形/含空格来源名、分馏表逆序、非法来源 SD 拒绝、PDF/CSV 产物检查。碳氮教学短链标记 `needs_review`，14 个参数中 6 个需复核、1 个 Geweke 预警 |
-| 硝酸盐教学 HTTP 隔离检查 | 用 `shared/data-files.mjs#importTables` 加载人工三表，再调用 `createApplication({ dataDir })` 指向系统临时目录。6 个混合样、3 个来源的真实任务 `succeeded`，贡献均值和约为 1、可信区间顺序正确，`fit.rds`、`model.jags`、`sessionInfo.txt`、来源映射均已写出。任务标记人工，诊断为 `needs_review`。另确认缺测来源草稿被公共校验拒绝 |
+| 硝酸盐教学 HTTP 隔离检查（历史记录） | 用旧版人工三表在系统临时任务目录验证真实采样。任务 `succeeded`，诊断为 `needs_review`，贡献均值和约为 1，可信区间顺序正确，已写出 `fit.rds`、`model.jags`、`sessionInfo.txt` 和来源映射 |
 | 现有发布产物 | 0.2.1 安装器和目录版主 exe 的 SHA256 均匹配 `release/SHA256SUMS.txt`，安装器 Authenticode 状态为 `NotSigned`。目录版 ASAR 版本为 0.2.1，核对的 115 个应用/前端文件及 9 个外置 R/文档文件与当前源码或新 `dist/` 内容一致。ASAR 和暂存目录各有 7 个当前 `dist/assets/` 未包含的旧静态资源 |
 | 清单 | 以 `git status --short --ignored=matching` 和 `git ls-files --others --exclude-standard` 对照源码、文档、样例及忽略目录。交付时清单覆盖全部 77 个非忽略文件（含本文件），内嵌的默认采样参数和证据 CSV 均与源文件一致。构建刷新了被忽略的 `dist/` |
 
@@ -198,17 +197,8 @@ export const defaultConfig = { iterations: 6000, burn: 3000, thin: 3, chains: 3,
 | `GET /api/jobs/:id`、`/api/jobs/:id/input`、`/api/jobs/:id/result`、`/api/jobs/:id/files/:file` | 查询状态、读取原始提交、读取结果、下载白名单文件 |
 | `succeeded`、`convergence.status` | 前者是任务执行结果，后者是采样筛查。对全部监测参数检查经典 PSRF ≤ 1.05 和 coda ESS ≥ 400，标记逐链 Geweke \|z\| > 1.96 及保留抽样不足 1000 次／链。贡献以 0–1 报告，95% 区间为边际后验 2.5%–97.5% 分位数 |
 
-### 龙岗证据草稿与分析设计
+### 龙岗 A2 模板与分析设计
 
-来源 `outputs/longgang-nitrate-isotopes/source_nitrate_evidence_INCOMPLETE.csv`，完整摘录。`NA` 表示资料缺失，应用载入实测草稿时显示为空。
+实测填写预填 A2 土壤氮、粪便与污水、化肥氮及零分馏基线。混合样表仅有表头，等待龙岗旱季配对采样。A2 粪便与污水端元使用惠州木沥河化粪池及小型污水厂进水合组数据。深圳社区化粪池仅作管内转化证据，坪山枯水期地下水作为区域参照。
 
-```csv
-Source,Meand15N,SDd15N,Meand18O,SDd18O,n
-Domestic_Septic_Shenzhen_Candidate,7.072,NA,29.642,NA,NA
-Industrial_Longgang_Pending,NA,NA,NA,NA,NA
-Groundwater_Pingshan_Candidate,NA,NA,NA,NA,NA
-```
-
-来源 `outputs/longgang-nitrate-isotopes/硝酸盐双同位素数据来源与说明.md` 和 `outputs/longgang-nitrate-isotopes/龙岗硝酸盐端元敏感性分析.md`，设计摘要。目标示踪量为同一样品的硝酸盐 δ¹⁵N（AIR）与 δ¹⁸O（VSMOW），单位 ‰。生活污水的均值来自深圳某社区化粪池，行政区、季节、双列 SD、配对 n 和标度待核实。坪山枯水期地下水仅有区域范围。氨氮浓度、水分子氧同位素、监测精度和同位素范围均无法代填模型参数。
-
-B0 使用目标管段同期、入管前的可比端元。W1 换深圳社区生活污水，W2 换珠江口生活污水，G1 换坪山枯水期地下水，I1 换珠江口工业排水。每次只换对应来源的双列均值、样本 SD 和有效 n，保持混合样、分馏、先验、误差结构和种子一致。诊断后按来源报告中位数、95% 可信区间和相对 B0 的中位数百分点变化。若要推算水量或氮负荷，还需浓度、流量与相应假设。
+无显著涉氮工业点源且通过四源 AP 上限检验的管段可用 A2 三端元。存在涉氮工业接入时须补采工业排口端元或改组入管载体。端元统计、敏感性情景和五项本地采样缺口见 [硝酸盐双同位素数据来源与说明](./outputs/longgang-nitrate-isotopes/硝酸盐双同位素数据来源与说明.md)。

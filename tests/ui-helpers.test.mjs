@@ -242,43 +242,45 @@ test('renderSafeMarkdown escapes XSS payloads and formats markdown blocks cleanl
   assert.match(html, /<ol><li>有序项 A<\/li><li>有序项 B<\/li><\/ol>/);
 });
 
-test('nitrate teaching notes describe the synthetic example and point to field entry', () => {
+test('nitrate teaching notes describe the PRD A2 example and point to field entry', () => {
   assert.match(longgangNitrateNotes, /δ¹⁵N–NO₃⁻（AIR）.*δ¹⁸O–NO₃⁻（VSMOW）.*‰/);
-  assert.match(longgangNitrateNotes, /SYNTHETIC_Domestic.*SYNTHETIC_Industrial.*SYNTHETIC_Groundwater/);
-  assert.match(longgangNitrateNotes, /均值、SD 和 `n = 4`.*各 4 条人工重复.*混合样共 6 条.*零分馏/);
-  assert.match(longgangNitrateNotes, /验证 MixSIAR 软件流程.*不能据此解释龙岗实测污染来源/);
+  assert.match(longgangNitrateNotes, /Soil_Nitrogen[\s\S]*Manure_Sewage[\s\S]*Chemical_Fertilizer/);
+  assert.match(longgangNitrateNotes, /DEMO_LG01[\s\S]*DEMO_LG06[\s\S]*流程演示用模拟值，非龙岗管网实测/);
+  assert.match(longgangNitrateNotes, /Yang et al\. \(2023/);
   assert.match(longgangNitrateNotes, /硝酸盐双同位素 · 实测填写/);
-  assert.doesNotMatch(longgangNitrateNotes, /7\.072|29\.642|Zou 等|黄颖等/);
 });
 
-test('nitrate field notes identify verified values and the gaps to fill before running', () => {
+test('nitrate field notes identify PRD A2 baseline and Longgang gaps before running', () => {
   assert.match(longgangFieldNotes, /δ¹⁵N–NO₃⁻（AIR）.*δ¹⁸O–NO₃⁻（VSMOW）.*‰/);
-  assert.match(longgangFieldNotes, /实测端元尚不完整，暂不能计算龙岗贡献率/);
-  assert.match(longgangFieldNotes, /7\.072‰.*29\.642‰.*Zou 等，2026/);
-  assert.match(longgangFieldNotes, /麻雀坑水流域.*7\.60–20\.16‰.*2\.25–25\.39‰.*黄颖等，2023/);
-  assert.match(longgangFieldNotes, /龙岗工业排水与本地入渗水.*硝酸盐双同位素缺失/);
-  assert.match(longgangFieldNotes, /仅生活污水候选填入已核验均值.*其余缺失 SD、n 与工业\/地下水端元保留空值/);
-  assert.match(longgangFieldNotes, /补全混合样、端元统计值与分馏校正后方可运行/);
-  assert.doesNotMatch(longgangFieldNotes, /SYNTHETIC_/);
+  assert.match(longgangFieldNotes, /珠三角 A2 三端元[\s\S]*Soil_Nitrogen[\s\S]*Manure_Sewage[\s\S]*Chemical_Fertilizer/);
+  assert.match(longgangFieldNotes, /Zou et al\., 2026/);
+  assert.match(longgangFieldNotes, /黄颖等，2023/);
+  assert.match(longgangFieldNotes, /最少需要 2 条龙岗旱季独立配对水样/);
+  assert.match(longgangFieldNotes, /工业园区情景[\s\S]*补采工业排水端元/);
+  for (const notes of [longgangNitrateNotes, longgangFieldNotes]) {
+    assert.match(notes, /原实测 `n = 3`[\s\S]*下限设 `4`/);
+    assert.match(notes, /53\.17%[\s\S]*MCMC 抽样逐项求和/);
+  }
+  assert.doesNotMatch(longgangFieldNotes, /DEMO_LG01/);
 });
 
-test('nitrate teaching extras offer field entry and three synthetic CSV downloads', () => {
+test('nitrate teaching extras offer field entry, three PRD A2 CSVs and the data guide', () => {
   const html = renderLonggangNitrateSection(escapeHtml);
   assert.match(html, /<button id="open-nitrate-field"[^>]*>打开硝酸盐实测填写<\/button>/);
-  assert.match(html, /href="[^"\n]+\/source_nitrate_SYNTHETIC_means\.csv"[^>]*>人工来源 CSV<\/a>/);
-  assert.match(html, /href="[^"\n]+\/mixture_nitrate_SYNTHETIC\.csv"[^>]*>人工混合样 CSV<\/a>/);
-  assert.match(html, /href="[^"\n]+\/discrimination_nitrate_SYNTHETIC\.csv"[^>]*>人工分馏 CSV<\/a>/);
-  assert.doesNotMatch(html, /Domestic_Septic_Shenzhen_Candidate|下载待补齐来源 CSV|下载来源表与适用说明/);
+  assert.match(html, /href="[^"\n]+\/sources_A2_prd_southchina\.csv"[^>]*>珠三角 A2 端元 CSV<\/a>/);
+  assert.match(html, /href="[^"\n]+\/mixture_nitrate_PRD_A2_demo\.csv"[^>]*>演示混合样 CSV<\/a>/);
+  assert.match(html, /href="[^"\n]+\/discrimination_baseline_zero\.csv"[^>]*>零分馏基线 CSV<\/a>/);
+  assert.match(html, /href="[^"\n]+\.md" download="硝酸盐双同位素数据来源与说明\.md">下载来源表与适用说明<\/a>/);
 });
 
-test('nitrate field extras show the evidence table and two field reference downloads', () => {
+test('nitrate field extras show the PRD A2 baseline table and reference downloads', () => {
   const html = renderLonggangFieldSection(escapeHtml);
-  assert.match(html, /硝酸盐实测端元对照与参考文件/);
-  assert.match(html, /NA 表示缺失值/);
-  assert.match(html, /<table\b[\s\S]*<td>Domestic_Septic_Shenzhen_Candidate<\/td><td>7\.072<\/td><td>NA<\/td><td>29\.642<\/td>[\s\S]*<\/table>/);
-  assert.match(html, /href="[^"\n]+\/source_nitrate_evidence_INCOMPLETE\.csv"[^>]*>下载待补齐来源 CSV<\/a>/);
+  assert.match(html, /珠三角 A2 三端元基准表与参考文件/);
+  assert.match(html, /<table\b[\s\S]*<td>Soil_Nitrogen<\/td><td>0\.440000<\/td>[\s\S]*<td>Manure_Sewage<\/td><td>10\.100000<\/td>[\s\S]*<\/table>/);
+  assert.match(html, /href="[^"\n]+\/sources_A2_prd_southchina\.csv"[^>]*>下载珠三角 A2 端元 CSV<\/a>/);
+  assert.match(html, /href="[^"\n]+\/sources_A1_synthesized_longgang\.csv"[^>]*>下载 A1 跨区对照 CSV<\/a>/);
   assert.match(html, /href="[^"\n]+\.md" download="硝酸盐双同位素数据来源与说明\.md">下载来源表与适用说明<\/a>/);
-  assert.doesNotMatch(html, /open-nitrate-field|SYNTHETIC/);
+  assert.doesNotMatch(html, /open-nitrate-field|DEMO_LG01/);
 });
 
 test('filterSelectorItems and nextSelectorIndex support search filtering and wrap-around navigation', () => {

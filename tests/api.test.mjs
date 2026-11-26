@@ -14,6 +14,7 @@ import { runProcess } from '../desktop/setup-runtime.mjs';
 import { handleJsonRpcMessage } from '../server/mcp-bridge.mjs';
 import { findRscriptCandidates, rEnvironment } from '../server/runtime.mjs';
 import { crc32 } from '../server/zip.mjs';
+import { nitrateDemo } from '../shared/builtins.mjs';
 import { defaultConfig, example, normalize } from '../shared/model.mjs';
 
 async function fixture(t, options = {}) {
@@ -808,6 +809,33 @@ test('job snapshots include notes and datasetId in idempotency and recover old i
   assert.equal((await request(`/api/jobs/${id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await submit(request, { ...input, notes: '' }, key)).status, 409);
   assert.equal((await submit(request, input, key)).status, 410);
+});
+
+test('job history marks A2 demo samples as synthetic even with a custom dataset name', async t => {
+  stubRscript(t, "require('node:fs').writeFileSync('result.json', JSON.stringify({summary:[{mean:0.5}]}))");
+  const { start, dataDir } = await fixture(t);
+  const input = { ...nitrateDemo, datasetName: '珠三角 A2' };
+  const saved = { id: randomUUID(), status: 'failed', datasetName: input.datasetName, nitrate: true, synthetic: false };
+  const directory = join(dataDir, saved.id);
+  const statusPath = join(directory, 'status.json');
+  await mkdir(directory, { recursive: true });
+  await Promise.all([
+    writeFile(statusPath, JSON.stringify(saved)),
+    writeFile(join(directory, 'input.json'), JSON.stringify(input)),
+  ]);
+
+  const { request } = await start();
+  const response = await submit(request, input);
+  assert.equal(response.status, 202);
+  const { id } = await response.json();
+  const current = await completedJob(request, id);
+  const historical = await (await request(`/api/jobs/${saved.id}`)).json();
+  for (const job of [current, historical]) {
+    assert.equal(job.datasetName, input.datasetName);
+    assert.equal(job.nitrate, true);
+    assert.equal(job.synthetic, true);
+  }
+  assert.deepEqual(JSON.parse(await readFile(statusPath, 'utf8')), saved);
 });
 
 test('16 concurrent deletes survive restart and interrupted cleanup reconciles both directories', async t => {

@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile, appendFile, open } fro
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { findRscript, projectRoot, rEnvironment, rChildEnvironment } from './runtime.mjs';
-import { example } from '../shared/model.mjs';
+import { example, hasSyntheticLabels } from '../shared/model.mjs';
 
 export const validId = (s) => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s);
 const csv = (table) => table.map((row) => row.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(',')).join('\n') + '\n';
@@ -48,7 +48,7 @@ function describeInput(input) {
   const isotopes = input.isotopes;
   const nitrate = isotopes.join(',') === 'd15N,d18O' || isotopes.join(',') === 'd18O,d15N';
   const standardExample = JSON.stringify(input.tables) === JSON.stringify(example.tables);
-  const markedSynthetic = Object.values(input.tables).some(table => table.slice(1).some(row => /^SYNTHETIC_/i.test(row[0])));
+  const markedSynthetic = hasSyntheticLabels(input.tables);
   const datasetName = input.datasetName ?? (standardExample ? '碳氮双同位素 · 教学示例'
     : nitrate && markedSynthetic ? '硝酸盐双同位素 · 教学示例' : `历史数据 · ${isotopes.join(', ')}`);
   return { datasetName, nitrate, synthetic: standardExample || markedSynthetic || /教学示例|人工示例/.test(datasetName) };
@@ -155,9 +155,14 @@ export class Jobs {
       if (!validId(id)) continue;
       const job = await this.#readStatus(id);
       if (!job || job.id !== id) continue;
-      if (!job.datasetName) {
-        try { Object.assign(job, describeInput(JSON.parse(await readFile(join(this.directory, id, 'input.json'), 'utf8')))); }
-        catch { job.datasetName = '早期运行记录'; }
+      if (!job.datasetName || (job.nitrate && !job.synthetic)) {
+        try {
+          const input = JSON.parse(await readFile(join(this.directory, id, 'input.json'), 'utf8'));
+          if (!job.datasetName) Object.assign(job, describeInput(input));
+          else if (hasSyntheticLabels(input.tables)) job.synthetic = true;
+        } catch {
+          if (!job.datasetName) job.datasetName = '早期运行记录';
+        }
       }
       if (['queued', 'running'].includes(job.status)) {
         job.status = 'failed'; job.error = '服务器曾中断。该任务已终止，请重新提交运行。'; job.finishedAt = new Date().toISOString();
