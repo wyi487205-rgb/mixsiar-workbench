@@ -1,8 +1,6 @@
 import { createUniver, LocaleType, zhCN, UniverSheetsCorePreset } from './univer-sheets.js';
 import * as model from '../shared/model.mjs';
-import { longgangFieldNotes, longgangNitrateNotes, nitrateDemo, nitrateFieldDraft } from '../shared/builtins.mjs';
 import { importTables, toCsv } from '../shared/data-files.mjs';
-import { renderLonggangFieldSection, renderLonggangNitrateSection } from './longgang-demo.mjs';
 import { renderSafeMarkdown } from './markdown.mjs';
 import { createCustomSelector } from './selector.mjs';
 import {
@@ -27,10 +25,6 @@ const statusLabels = { queued: '等待运行', running: '正在采样', succeede
 const configLabels = { iterations: '每链迭代数', burn: '预热 / burn-in', thin: '抽稀间隔', chains: '链数', seed: '随机种子' };
 const configKeys = Object.keys(defaultConfig);
 const normalConfig = { ...defaultConfig, iterations: 100000, burn: 50000, thin: 50 };
-const builtinExamples = {
-  'builtin-carbon': { ...example, name: '碳氮双同位素 · 教学示例', notes: '' },
-  'builtin-nitrate': { ...nitrateDemo, name: '硝酸盐双同位素 · 教学示例', notes: longgangNitrateNotes },
-};
 const sourceTypeLabels = {
   'builtin-carbon': '内置示例',
   'builtin-nitrate': '内置示例',
@@ -379,7 +373,6 @@ byId('app').innerHTML = `
     </div>
     <div id="notes-preview-pane" class="notes-preview-pane">
       <div id="notes-preview-body" class="markdown-body"></div>
-      <div id="notes-nitrate-extra"></div>
     </div>
     <div id="notes-edit-pane" class="notes-edit-pane" hidden>
       <label class="sr-only" for="notes-textarea">数据集说明资料 Markdown</label>
@@ -964,8 +957,7 @@ function applyCurrentDataset() {
   const matches = (preset) => configKeys.every((k) => String(preset[k]) === String(currentDataset.config?.[k] ?? ''));
   byId('preset').value = matches(defaultConfig) ? 'short' : matches(normalConfig) ? 'normal' : 'custom';
 
-  const isBuiltinExample = currentDataset.sourceType === 'builtin-carbon' || currentDataset.sourceType === 'builtin-nitrate';
-  byId('example-button').hidden = !isBuiltinExample;
+  byId('example-button').hidden = currentDataset.sourceType !== 'builtin-carbon';
   byId('field-draft-badge').hidden = currentDataset.sourceType !== 'builtin-field';
   byId('notes-dot').hidden = !(currentDataset.notes && currentDataset.notes.trim().length > 0);
   byId('field-notice').textContent =
@@ -1640,15 +1632,6 @@ function renderNotesPreview() {
   const raw = byId('notes-textarea').value;
   const html = renderSafeMarkdown(raw, escapeHtml);
   byId('notes-preview-body').innerHTML = html || '<p class="empty-state">暂无数据说明资料，可切换至「编辑 Markdown」编写或导入 .md/.txt 文件。</p>';
-  const extraEl = byId('notes-nitrate-extra');
-  if (notesDataset.sourceType === 'builtin-nitrate') {
-    extraEl.innerHTML = renderLonggangNitrateSection(escapeHtml);
-    byId('open-nitrate-field')?.addEventListener('click', () => void openNitrateFieldDataset());
-  } else if (notesDataset.sourceType === 'builtin-field') {
-    extraEl.innerHTML = renderLonggangFieldSection(escapeHtml);
-  } else {
-    extraEl.innerHTML = '';
-  }
 }
 
 function setNotesMode(mode) {
@@ -1716,35 +1699,6 @@ async function saveNotes() {
   } finally {
     byId('notes-save-btn').disabled = false;
   }
-}
-
-async function openNitrateFieldDataset() {
-  byId('notes-dialog').close();
-  const existingField = datasetItems.find((item) => item.sourceType === 'builtin-field');
-  if (existingField) {
-    await selectDataset(existingField.id);
-    return;
-  }
-  if (!(await commitEditingCell())) return;
-  if (!conflictPaused && currentDataset) await draftScheduler.flush().catch(() => {});
-  const created = await apiJson('/api/datasets', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: '硝酸盐双同位素 · 实测填写',
-      sourceType: 'builtin-field',
-      isotopes: nitrateFieldDraft.isotopes,
-      tables: nitrateFieldDraft.tables,
-      config: nitrateFieldDraft.config,
-      notes: longgangFieldNotes,
-      select: true,
-    }),
-  });
-  await refreshDatasetList({ reloadCurrent: false });
-  currentDataset = created;
-  await switchStage('config');
-  applyCurrentDataset();
-  await syncSeq('datasets');
 }
 
 /* AI Takeover Dialog */
@@ -2010,9 +1964,7 @@ byId('refresh-button').addEventListener('click', () => {
   if (selectedJob) void selectJob(selectedJob.id);
 });
 byId('example-button').addEventListener('click', async () => {
-  if (!currentDataset) return;
-  const baseline = builtinExamples[currentDataset.sourceType];
-  if (!baseline) return;
+  if (currentDataset?.sourceType !== 'builtin-carbon') return;
   if (!window.confirm('恢复当前教学示例原始三张表、说明资料和采样参数？此数据集的修改会被替换。')) return;
   if (!(await commitEditingCell())) return;
   const updated = await apiJson(`/api/datasets/${encodeURIComponent(currentDataset.id)}`, {
@@ -2020,10 +1972,10 @@ byId('example-button').addEventListener('click', async () => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       expectedRevision: currentDataset.revision,
-      isotopes: baseline.isotopes,
-      tables: baseline.tables,
-      config: baseline.config,
-      notes: baseline.notes,
+      isotopes: example.isotopes,
+      tables: example.tables,
+      config: example.config,
+      notes: '',
     }),
   });
   currentDataset = updated;

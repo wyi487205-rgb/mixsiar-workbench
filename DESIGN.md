@@ -33,4 +33,4 @@
 
 - `≥1520px` 宽屏侧栏 `356px`；`921px–1120px` 紧凑双栏（侧栏 `304px`），保障 Electron `1000×720` 默认窗口零横向溢出；`≤920px` 自动切换单栏堆叠。
 - 仅状态跃迁文本与校验框使用 `aria-live="polite"`，每秒计时器与日志终端不设 `aria-live`。
-- 所有表单配置错误立即设置 `aria-invalid="true"` 并在编辑或切换后清除；三个原生 `<dialog>`（`#import-dialog`、`#guide-dialog`、`#longgang-demo`）关闭时自动归还焦点。
+- 所有表单配置错误立即设置 `aria-invalid="true"` 并在编辑或切换后清除。原生 `<dialog>` 关闭时自动归还焦点。

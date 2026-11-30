@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultConfig, example, sheetNames } from '../shared/model.mjs';
-import { longgangFieldNotes, longgangNitrateNotes, nitrateDemo } from '../shared/builtins.mjs';
 import { validId, writeJson } from './jobs.mjs';
 
 export const validSourceTypes = new Set(['builtin-carbon', 'builtin-nitrate', 'builtin-field', 'imported', 'custom']);
@@ -11,14 +10,13 @@ const sheetKeys = Object.keys(sheetNames);
 
 const legacyKeyMap = {
   carbon: { sourceType: 'builtin-carbon', name: '碳氮双同位素 · 教学示例', notes: '' },
-  nitrate: { sourceType: 'builtin-nitrate', name: '硝酸盐双同位素 · 教学示例', notes: longgangNitrateNotes },
-  field: { sourceType: 'builtin-field', name: '硝酸盐双同位素 · 实测填写', notes: longgangFieldNotes },
+  nitrate: { sourceType: 'builtin-nitrate', name: '硝酸盐双同位素 · 教学示例', notes: '' },
+  field: { sourceType: 'builtin-field', name: '硝酸盐双同位素 · 实测填写', notes: '' },
   imported: { sourceType: 'imported', name: '导入数据', notes: '' },
 };
 
 const builtinSeeds = [
   { sourceType: 'builtin-carbon', name: '碳氮双同位素 · 教学示例', notes: '', payload: example },
-  { sourceType: 'builtin-nitrate', name: '硝酸盐双同位素 · 教学示例', notes: longgangNitrateNotes, payload: nitrateDemo },
 ];
 
 function validationError(message) {
@@ -255,7 +253,7 @@ export class Datasets {
       this.index.migratedFromDraft = true;
     }
 
-    // Seed any missing teaching examples (carbon / nitrate) on initial setup or migration.
+    // Seed the teaching example on initial setup or migration.
     for (const seed of builtinSeeds) {
       if (createdBySource.has(seed.sourceType)) continue;
       const record = await this.#createRecord({

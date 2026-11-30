@@ -1817,12 +1817,6 @@ main {
   background: var(--surface-subtle);
 }
 
-.nitrate-extras {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
 .notes-edit-pane textarea {
   width: 100%;
   min-height: 260px;

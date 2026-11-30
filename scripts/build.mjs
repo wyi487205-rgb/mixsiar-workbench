@@ -1,5 +1,4 @@
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -75,10 +74,5 @@ for (const packageRoot of [...bundledPackages].sort()) {
   notices.push(`=== ${name}@${version} ===\n\n${texts.map(body => body.trim()).join('\n\n')}`);
 }
 await writeFile(join(dist, 'THIRD_PARTY_NOTICES.txt'), notices.join('\n\n'), 'utf8');
-
-const longgangOut = join(root, 'outputs', 'longgang-nitrate-isotopes');
-if (existsSync(longgangOut)) {
-  await cp(longgangOut, join(assets, 'longgang-nitrate-isotopes'), { recursive: true });
-}
 
 console.log('Built frontend into', dist);

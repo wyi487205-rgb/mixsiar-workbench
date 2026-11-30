@@ -18,8 +18,6 @@ import {
 } from '../src/results-view.mjs';
 import { renderSafeMarkdown } from '../src/markdown.mjs';
 import { filterSelectorItems, nextSelectorIndex } from '../src/selector.mjs';
-import { longgangFieldNotes, longgangNitrateNotes } from '../shared/builtins.mjs';
-import { renderLonggangFieldSection, renderLonggangNitrateSection } from '../src/longgang-demo.mjs';
 
 const escapeHtml = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -242,56 +240,15 @@ test('renderSafeMarkdown escapes XSS payloads and formats markdown blocks cleanl
   assert.match(html, /<ol><li>有序项 A<\/li><li>有序项 B<\/li><\/ol>/);
 });
 
-test('nitrate teaching notes describe the PRD A2 example and point to field entry', () => {
-  assert.match(longgangNitrateNotes, /δ¹⁵N–NO₃⁻（AIR）.*δ¹⁸O–NO₃⁻（VSMOW）.*‰/);
-  assert.match(longgangNitrateNotes, /Soil_Nitrogen[\s\S]*Manure_Sewage[\s\S]*Chemical_Fertilizer/);
-  assert.match(longgangNitrateNotes, /DEMO_LG01[\s\S]*DEMO_LG06[\s\S]*流程演示用模拟值，非龙岗管网实测/);
-  assert.match(longgangNitrateNotes, /Yang et al\. \(2023/);
-  assert.match(longgangNitrateNotes, /硝酸盐双同位素 · 实测填写/);
-});
-
-test('nitrate field notes identify PRD A2 baseline and Longgang gaps before running', () => {
-  assert.match(longgangFieldNotes, /δ¹⁵N–NO₃⁻（AIR）.*δ¹⁸O–NO₃⁻（VSMOW）.*‰/);
-  assert.match(longgangFieldNotes, /珠三角 A2 三端元[\s\S]*Soil_Nitrogen[\s\S]*Manure_Sewage[\s\S]*Chemical_Fertilizer/);
-  assert.match(longgangFieldNotes, /Zou et al\., 2026/);
-  assert.match(longgangFieldNotes, /黄颖等，2023/);
-  assert.match(longgangFieldNotes, /最少需要 2 条龙岗旱季独立配对水样/);
-  assert.match(longgangFieldNotes, /工业园区情景[\s\S]*补采工业排水端元/);
-  for (const notes of [longgangNitrateNotes, longgangFieldNotes]) {
-    assert.match(notes, /原实测 `n = 3`[\s\S]*下限设 `4`/);
-    assert.match(notes, /53\.17%[\s\S]*MCMC 抽样逐项求和/);
-  }
-  assert.doesNotMatch(longgangFieldNotes, /DEMO_LG01/);
-});
-
-test('nitrate teaching extras offer field entry, three PRD A2 CSVs and the data guide', () => {
-  const html = renderLonggangNitrateSection(escapeHtml);
-  assert.match(html, /<button id="open-nitrate-field"[^>]*>打开硝酸盐实测填写<\/button>/);
-  assert.match(html, /href="[^"\n]+\/sources_A2_prd_southchina\.csv"[^>]*>珠三角 A2 端元 CSV<\/a>/);
-  assert.match(html, /href="[^"\n]+\/mixture_nitrate_PRD_A2_demo\.csv"[^>]*>演示混合样 CSV<\/a>/);
-  assert.match(html, /href="[^"\n]+\/discrimination_baseline_zero\.csv"[^>]*>零分馏基线 CSV<\/a>/);
-  assert.match(html, /href="[^"\n]+\.md" download="硝酸盐双同位素数据来源与说明\.md">下载来源表与适用说明<\/a>/);
-});
-
-test('nitrate field extras show the PRD A2 baseline table and reference downloads', () => {
-  const html = renderLonggangFieldSection(escapeHtml);
-  assert.match(html, /珠三角 A2 三端元基准表与参考文件/);
-  assert.match(html, /<table\b[\s\S]*<td>Soil_Nitrogen<\/td><td>0\.440000<\/td>[\s\S]*<td>Manure_Sewage<\/td><td>10\.100000<\/td>[\s\S]*<\/table>/);
-  assert.match(html, /href="[^"\n]+\/sources_A2_prd_southchina\.csv"[^>]*>下载珠三角 A2 端元 CSV<\/a>/);
-  assert.match(html, /href="[^"\n]+\/sources_A1_synthesized_longgang\.csv"[^>]*>下载 A1 跨区对照 CSV<\/a>/);
-  assert.match(html, /href="[^"\n]+\.md" download="硝酸盐双同位素数据来源与说明\.md">下载来源表与适用说明<\/a>/);
-  assert.doesNotMatch(html, /open-nitrate-field|DEMO_LG01/);
-});
-
 test('filterSelectorItems and nextSelectorIndex support search filtering and wrap-around navigation', () => {
   const items = [
     { id: '1', label: '碳氮双同位素 · 教学示例', subtitle: 'd13C, d15N · v1' },
-    { id: '2', label: 'Longgang Nitrate Field', subtitle: 'd15N, d18O · v3', searchText: 'abc-1234' },
+    { id: '2', label: 'Imported Field Data', subtitle: 'd15N, d18O · v3', searchText: 'abc-1234' },
     { id: '3', label: '自定义数据集', subtitle: 'd13C · v1' },
   ];
 
   assert.equal(filterSelectorItems(items, '').length, 3);
-  assert.deepEqual(filterSelectorItems(items, 'nitrate').map((i) => i.id), ['2']);
+  assert.deepEqual(filterSelectorItems(items, 'imported').map((i) => i.id), ['2']);
   assert.deepEqual(filterSelectorItems(items, 'ABC-1234').map((i) => i.id), ['2']);
   assert.deepEqual(filterSelectorItems(items, 'd13C').map((i) => i.id), ['1', '3']);
 

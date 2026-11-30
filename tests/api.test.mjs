@@ -14,7 +14,6 @@ import { runProcess } from '../desktop/setup-runtime.mjs';
 import { handleJsonRpcMessage } from '../server/mcp-bridge.mjs';
 import { findRscriptCandidates, rEnvironment } from '../server/runtime.mjs';
 import { crc32 } from '../server/zip.mjs';
-import { nitrateDemo } from '../shared/builtins.mjs';
 import { defaultConfig, example, normalize } from '../shared/model.mjs';
 
 async function fixture(t, options = {}) {
@@ -104,7 +103,7 @@ test('legacy /api/draft GET is read-only compatible and PUT returns 410', async 
   assert.equal(initial.status, 200);
   const body = await initial.json();
   assert.equal(body.migrated, true);
-  assert.equal(body.items.length, 2);
+  assert.deepEqual(body.items.map(item => item.sourceType), ['builtin-carbon']);
 
   const putRes = await request('/api/draft', jsonRequest('PUT', { updatedAt: 2 }));
   assert.equal(putRes.status, 410);
@@ -405,12 +404,10 @@ test('datasets migrate once from legacy draft, support CRUD/409/empty-restart, a
   assert.deepEqual(JSON.parse(await readFile(join(dataDir, 'workbench-draft.json'), 'utf8')), legacyDraft);
 
   const listRes = await (await req('/api/datasets')).json();
-  assert.equal(listRes.items.length, 3); // migrated carbon + imported + backfilled nitrate
+  assert.deepEqual(listRes.items.map(i => i.sourceType).sort(), ['builtin-carbon', 'imported']);
   const importedMeta = listRes.items.find(i => i.sourceType === 'imported');
-  const nitrateMeta = listRes.items.find(i => i.sourceType === 'builtin-nitrate');
   assert.equal(importedMeta.name, '遗留导入样本');
   assert.equal(listRes.selectedId, importedMeta.id);
-  assert.equal(nitrateMeta.hasNotes, true);
 
   // Create custom dataset
   const createdRes = await req('/api/datasets', jsonRequest('POST', {
@@ -473,13 +470,13 @@ test('datasets migrate once from legacy draft, support CRUD/409/empty-restart, a
   assert.equal(afterRestart.items.length, 0);
   assert.equal(afterRestart.selectedId, null);
 
-  // Create one custom dataset, then restore builtins (should add 2 builtins without overwriting custom)
+  // Restoring the teaching example preserves the user's custom dataset.
   const customAfter = await (await req('/api/datasets', jsonRequest('POST', {
     name: '用户保留集', isotopes: ['d13C'], tables: example.tables, select: true,
   }))).json();
   const restoreRes = await (await req('/api/datasets/restore-builtins', { method: 'POST' })).json();
-  assert.equal(restoreRes.restored.length, 2);
-  assert.equal(restoreRes.items.length, 3);
+  assert.equal(restoreRes.restored.length, 1);
+  assert.deepEqual(restoreRes.items.map(i => i.sourceType).sort(), ['builtin-carbon', 'custom']);
   assert.ok(restoreRes.items.some(i => i.id === customAfter.id));
 
   const changes = await (await req('/api/changes')).json();
@@ -610,7 +607,7 @@ test('AI takeover enforces token lifecycle, isolates desktop token & R env, and 
   assert.deepEqual(await (await mcpPost({ id: 0, method: 'ping' })).json(), { jsonrpc: '2.0', id: 0, result: {} });
   assert.equal((await (await mcpPost({ id: 2, method: 'tools/list' })).json()).result.tools.length, 10);
   const directTool = await (await mcpPost({ id: 3, method: 'tools/call', params: { name: 'list_datasets' } })).json();
-  assert.equal(JSON.parse(directTool.result.content[0].text).items.length, 2);
+  assert.deepEqual(JSON.parse(directTool.result.content[0].text).items.map(i => i.sourceType), ['builtin-carbon']);
   const missingTool = await (await mcpPost({ id: 4, method: 'tools/call', params: { name: 'missing' } })).json();
   assert.equal(missingTool.error.code, -32602);
   const badFrame = await mcpPost({ id: null, method: 'ping' });
@@ -811,10 +808,16 @@ test('job snapshots include notes and datasetId in idempotency and recover old i
   assert.equal((await submit(request, input, key)).status, 410);
 });
 
-test('job history marks A2 demo samples as synthetic even with a custom dataset name', async t => {
+test('job history recognizes legacy synthetic labels even with a custom dataset name', async t => {
   stubRscript(t, "require('node:fs').writeFileSync('result.json', JSON.stringify({summary:[{mean:0.5}]}))");
   const { start, dataDir } = await fixture(t);
-  const input = { ...nitrateDemo, datasetName: '珠三角 A2' };
+  const input = structuredClone(example);
+  input.datasetName = '历史教学记录';
+  input.isotopes = ['d18O', 'd15N'];
+  for (const table of Object.values(input.tables)) {
+    table[0] = table[0].map(column => column.replace('d13C', 'd18O'));
+  }
+  input.tables.mixture[1][0] = 'DEMO_LG99';
   const saved = { id: randomUUID(), status: 'failed', datasetName: input.datasetName, nitrate: true, synthetic: false };
   const directory = join(dataDir, saved.id);
   const statusPath = join(directory, 'status.json');

@@ -1,6 +1,6 @@
 {
   "name": "mixsiar-univer-workbench",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "MixSIAR 稳定同位素混合模型桌面工作台",
   "productName": "MixSIAR Workbench",
   "private": true,
@@ -34,13 +34,35 @@
   },
   "build": {
     "appId": "org.mixsiar.workbench",
-    "directories": { "output": "release" },
+    "directories": {
+      "output": "release"
+    },
     "electronDist": "node_modules/electron/dist",
-    "files": ["desktop/**", "dist/**", "server/**", "shared/**", "licenses/**", "LICENSE", "package.json"],
+    "files": [
+      "desktop/**",
+      "dist/**",
+      "server/**",
+      "shared/**",
+      "licenses/**",
+      "LICENSE",
+      "package.json"
+    ],
     "extraResources": [
-      { "from": "r", "to": "r", "filter": ["*.R"] },
-      { "from": "README.md", "to": "README.txt" },
-      { "from": "docs/getting-started.md", "to": "入门说明.txt" }
+      {
+        "from": "r",
+        "to": "r",
+        "filter": [
+          "*.R"
+        ]
+      },
+      {
+        "from": "README.md",
+        "to": "README.txt"
+      },
+      {
+        "from": "docs/getting-started.md",
+        "to": "入门说明.txt"
+      }
     ],
     "win": {
       "artifactName": "MixSIAR-Workbench-Setup-x64.${ext}",

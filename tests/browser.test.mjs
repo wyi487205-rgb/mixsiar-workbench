@@ -42,6 +42,12 @@ test('workbench preserves local Markdown, supports keyboard menus, and keeps the
     assert.equal((await app.getRuntimeStatus()).ok, true);
     await browser('open', origin);
     await wait("document.querySelector('#input-sheet-slot [role=tab]')?.textContent.trim() === '混合样本'");
+    const initial = await datasets();
+    assert.deepEqual(initial.items.map(item => item.sourceType), ['builtin-carbon']);
+    const initialData = await (await request(`/api/datasets/${initial.selectedId}`)).json();
+    assert.equal((await request('/api/datasets', 'POST', {
+      ...initialData, name: '浏览器测试数据集', sourceType: 'custom', select: false,
+    })).status, 201);
 
     await click('#ai-button');
     await wait("document.querySelector('#ai-dialog').open");

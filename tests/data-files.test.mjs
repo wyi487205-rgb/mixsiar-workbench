@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { nitrateDemo, nitrateFieldDraft } from '../shared/builtins.mjs';
 import { importTables, parseCsv, toCsv } from '../shared/data-files.mjs';
-import { defaultConfig, example, hasSyntheticLabels, normalize, validate } from '../shared/model.mjs';
+import { defaultConfig, example, normalize, validate } from '../shared/model.mjs';
 
 test('parseCsv preserves cell positions, escapes, and line endings inside quoted fields', () => {
   assert.deepEqual(parseCsv('\uFEFFSample,d15N,Notes\r\n"M,01",7.2,"a ""quote""\r\nand a line"\nM02,,\rM03,8,""'), [
@@ -36,22 +34,4 @@ test('importTables derives isotopes from the mixture and feeds the model validat
   assert.throws(() => importTables({ ...files, sources: undefined }, defaultConfig), /三个 CSV 文件/);
   assert.throws(() => importTables({ ...files, discrimination: '"' }, defaultConfig), /引号未闭合/);
   assert.deepEqual(importTables({ ...files, mixture: '' }, defaultConfig).isotopes, []);
-});
-
-test('nitrate teaching and field inputs match the published A2 CSVs', async () => {
-  const assets = new URL('../outputs/longgang-nitrate-isotopes/', import.meta.url);
-  const readAsset = (name) => readFile(new URL(name, assets), 'utf8');
-  const [mixture, sources, discrimination] = await Promise.all([
-    readAsset('mixture_nitrate_PRD_A2_demo.csv'),
-    readAsset('sources_A2_prd_southchina.csv'),
-    readAsset('discrimination_baseline_zero.csv'),
-  ]);
-  const inputs = importTables({ mixture, sources, discrimination }, defaultConfig);
-  assert.deepEqual(nitrateDemo, inputs);
-  assert.deepEqual(validate(inputs), []);
-  assert.equal(hasSyntheticLabels(inputs.tables), true);
-  assert.equal(hasSyntheticLabels({ ...inputs.tables, mixture: [['Sample', 'd15N', 'd18O'], ['DEMO_LG_field', 6, 8]] }), false);
-  assert.equal(hasSyntheticLabels({ ...nitrateFieldDraft.tables, sources: [['Source'], ['SYNTHETIC_Legacy']] }), true);
-  assert.deepEqual(nitrateFieldDraft.tables, { ...inputs.tables, mixture: [inputs.tables.mixture[0]] });
-  assert.deepEqual(validate(nitrateFieldDraft), [{ sheet: 'mixture', row: 2, column: 1, message: '至少需要一行数据。' }]);
 });
