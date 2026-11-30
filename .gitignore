@@ -6,5 +6,9 @@ desktop-stage/
 r/library/
 vendor/univer/assets/*.js
 vendor/univer/assets/*.css
+outputs/group-meeting-*/
+.workflow/
+.env
+.env.*
 *.log
 .DS_Store

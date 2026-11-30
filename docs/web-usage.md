@@ -66,17 +66,17 @@ POST需 `Content-Type: application/json` 和 `Idempotency-Key: <crypto.randomUUI
 
 ## 环境与启动
 
-需要 Node.js ≥22（本机验证24.22.1）、pnpm 11、R、JAGS 4.x，以及R包 MixSIAR **3.1.12**、rjags、R2jags、coda、jsonlite。MixSIAR及其依赖可能需要R编译工具/系统开发库。先安装系统R和[JAGS官方发行版](https://mcmc-jags.sourceforge.io/)；Linux可使用发行版的 `r-base r-base-dev jags r-cran-rjags` 包。Windows需与64位R匹配的JAGS；若需源码编译则安装匹配的Rtools。
+需要 Node.js ≥22.12、R、JAGS 4.x，以及 R 包 MixSIAR **3.1.12**、rjags、R2jags、coda、jsonlite。先安装 R 和 [JAGS 官方发行版](https://mcmc-jags.sourceforge.io/)。Windows 请使用 64 位 R 与 JAGS 4.3.2。Linux 可用发行版的 `r-base r-base-dev jags r-cran-rjags` 包。按需为 R 包准备编译工具。
 
 ```powershell
-pnpm install
+npm ci --ignore-scripts
+npm run build
 
 # 新机器：先安装R/JAGS，再把包安装到项目专用r/library
 Rscript --vanilla r/install.R
 
-# 注意run不能省略：pnpm doctor是pnpm自己的命令
-pnpm run doctor
-pnpm dev
+npm run doctor
+npm start
 ```
 
 打开 **http://127.0.0.1:3000**。使用“载入示例”→“检查数据”→“运行模型”→等待完成→切换结果工作簿。示例的零分馏是教学假设，应用于真实数据前需提供有科学依据的分馏值。
@@ -86,18 +86,11 @@ pnpm dev
 ```powershell
 $env:RSCRIPT = 'C:\path\to\R\bin\Rscript.exe'
 $env:R_LIBS_USER = 'C:\path\to\R-library'
-pnpm run doctor
-pnpm dev
+npm run doctor
+npm start
 ```
 
-Linux/macOS可用 `RSCRIPT=/path/to/Rscript R_LIBS_USER=/path/to/library pnpm dev`。已在PATH的Rscript无需配置。更改R路径或包后重启服务以刷新环境检查。
-
-生产构建依然是本地服务：
-
-```powershell
-pnpm build
-pnpm start
-```
+Linux/macOS 可用 `RSCRIPT=/path/to/Rscript R_LIBS_USER=/path/to/library npm start`。已在 PATH 的 Rscript 无需配置。更改 R 路径或包后重启服务以刷新环境检查。
 
 端口可通过环境变量 `PORT` 修改。无需数据库、API密钥或商业Univer服务。
 
@@ -134,11 +127,9 @@ Univer开源Sheet是浏览器内的编辑/渲染引擎，应用通过1.5.0 Facad
 ## 验证
 
 ```powershell
-pnpm test                  # 非法输入、单元格坐标、重复提交/409、进程失败、任务恢复
-pnpm run doctor            # 实际R包加载+JAGS微采样
-pnpm run verify:model      # 启动临时HTTP服务并调用实际MixSIAR/JAGS；请先停止主服务
-node r/smoke.mjs           # 真实R采样、同seed复现、Unicode来源/乱序校正、非法SD
-pnpm build                 # TypeScript与生产打包
+npm test                  # 输入、数据集及 HTTP 任务回归测试
+npm run doctor            # 加载 R 包并运行 JAGS 微型采样
+npm run build             # 生成本地网页与桌面共用的前端
 ```
 
 真实验证任务保留在 `data/jobs`，不提交Git。浏览器和实测细节、未验证内容见[验证记录](./verification.md)。

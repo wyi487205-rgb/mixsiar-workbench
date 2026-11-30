@@ -11,7 +11,7 @@
 | 基础表格、公式栏、单元格编辑及格式 | 预设组合开源 `@univerjs/sheets`、`sheets-ui`、`sheets-formula`、`sheets-numfmt` 等插件；该预设不含 Exchange 文件转换插件 | [v1.5.0 预设源码](https://github.com/dream-num/univer/blob/v1.5.0/presets/packages/preset-sheets-core/src/preset.ts) |
 | React / RxJS | 此版预设 peerDependencies 允许 React 19；RxJS 要求 ≥7 | [v1.5.0 peerDependencies](https://github.com/dream-num/univer/blob/v1.5.0/presets/packages/preset-sheets-core/package.json#L73) |
 
-根项目将两个直接 Univer 依赖精确指定为 `1.5.0`，不使用 `^`、`~` 或 `latest`；发布包中的内部 Univer 依赖也均为 `1.5.0`。安装结果由 [pnpm-lock.yaml](../pnpm-lock.yaml) 固定。本项目不安装 `@univerjs-pro/*`，不配置商业许可密钥，也不依赖商业服务器。
+根项目将两个直接 Univer 依赖固定为 `1.5.0`，由 [package-lock.json](../package-lock.json) 锁定依赖版本。发布的表格使用开源 Sheets Core preset。
 
 ## 实际可用的 API
 

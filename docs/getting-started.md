@@ -2,7 +2,7 @@
 
 ## 1. 安装并启动
 
-运行 `MixSIAR-Workbench-Setup-0.2.1-x64.exe` 安装桌面软件，随后双击桌面 **MixSIAR Workbench**。普通用户不用安装 Node、输入命令或编辑代码。
+从 [GitHub Releases 下载 Windows x64 安装程序](https://github.com/wyi487205-rgb/mixsiar-workbench/releases/latest/download/MixSIAR-Workbench-Setup-x64.exe)，运行后从开始菜单打开 **MixSIAR Workbench**。安装程序自带 Electron，普通用户无需另外安装 Node.js。
 
 点击主窗口 **安装 / 检查环境**（也可从“软件 → 安装向导与环境设置”进入）。首次缺少依赖时会自动打开向导。通常不用填写高级路径，直接点击 **一键安装并验证**。
 
