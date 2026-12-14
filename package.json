@@ -1,6 +1,6 @@
 {
   "name": "mixsiar-univer-workbench",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "MixSIAR 稳定同位素混合模型桌面工作台",
   "productName": "MixSIAR Workbench",
   "private": true,

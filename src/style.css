@@ -1447,6 +1447,11 @@ main {
   height: 16px;
 }
 
+.forest-axis,
+.forest-track {
+  margin-inline: 14px;
+}
+
 .forest-axis span {
   position: absolute;
   transform: translateX(-50%);
@@ -1486,6 +1491,7 @@ main {
 }
 
 .forest-svg {
+  overflow: visible;
   width: 100%;
   height: 28px;
   display: block;
@@ -1987,7 +1993,7 @@ main {
     grid-template-columns: 1fr;
     gap: 6px;
   }
-  .forest-axis-row {
+  .forest-axis-row > span {
     display: none;
   }
   .topbar {

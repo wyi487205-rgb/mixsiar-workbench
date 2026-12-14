@@ -206,9 +206,10 @@ byId('app').innerHTML = `
             <div id="mcmc-summary" class="mcmc-summary" aria-live="polite"></div>
             <div class="model-facts">
               <span>先验</span><b>Dirichlet(1, …, 1)</b>
-              <span>误差</span><b>残差 + 过程误差</b>
+              <span>误差</span><b id="error-model">—</b>
               <span>结构</span><b>全局比例 · 无协变量</b>
             </div>
+            <p id="single-sample-note" class="subtle" hidden>单个水样无法估计水样之间的额外波动。</p>
             <div class="run-actions-stack">
               <button id="run-button" type="button" class="button primary full-width">检查并运行模型 ${icon('arrow')}</button>
               <button id="jump-to-run-link" type="button" class="button secondary full-width" hidden>查看后台运行进度 →</button>
@@ -337,7 +338,7 @@ byId('app').innerHTML = `
     <div class="guide-grid">
       <div>
         <h3>混合样本</h3>
-        <p><code>Sample</code> 为唯一文本样本名；各同位素列为有限数值，至少 2 个独立样本。保留字段名大小写，不填写公式、单位或缺失值。修改同位素字段后，可点击「同步三表表头」。</p>
+        <p><code>Sample</code> 为唯一文本样本名；各同位素列为有限数值，至少 1 个独立水样。单个水样仅使用过程误差，无法估计水样之间的额外波动。保留字段名大小写，不填写公式、单位或缺失值。修改同位素字段后，可点击「同步三表表头」。</p>
         <h3>来源端元</h3>
         <p><code>Source</code> 唯一且区分大小写；每个同位素填写 <code>Mean</code> 与 <code>SD</code> 列（SD &gt; 0），<code>n</code> 为 2–1,000,000 整数，SD 不能用 SE 直接替代。</p>
       </div>
@@ -624,6 +625,8 @@ function updateMcmcPreview() {
 
 function updatePreflightSummary(summary) {
   if (!currentDataset) {
+    byId('error-model').textContent = '—';
+    byId('single-sample-note').hidden = true;
     byId('preflight-summary').textContent = '当前未选择数据集，请先在「01 数据与配置」新建或恢复示例。';
     return;
   }
@@ -631,6 +634,8 @@ function updatePreflightSummary(summary) {
   const iso = parseIsotopesInput().join(', ') || '未填';
   const tables = readTablesFromWorkbook();
   const mixCount = Math.max(0, (tables.mixture?.length ?? 1) - 1);
+  byId('error-model').textContent = mixCount === 1 ? '仅过程误差（单个水样）' : mixCount > 1 ? '残差 + 过程误差' : '—';
+  byId('single-sample-note').hidden = mixCount !== 1;
   const srcCount = Math.max(0, (tables.sources?.length ?? 1) - 1);
   const mcmcText = s.valid ? `每链保留 ${s.retainedPerChain} 次（总保留 ${s.totalRetained} 次）` : `配置待修正（${s.reason}）`;
   byId('preflight-summary').textContent = `${currentDataset.name} · 同位素 ${iso} · ${mixCount} 混合样 / ${srcCount} 来源 · ${mcmcText}`;
@@ -1735,7 +1740,7 @@ function buildAgentPromptText() {
 
 数据格式规范：
 - isotopes：1–4 个唯一且以 d 开头的字段名，如 ["d13C", "d15N"]。
-- tables.mixture：首行 ["Sample", ...isotopes]，至少 2 个混合样本行，数值有限，无公式或 NA。
+- tables.mixture：首行 ["Sample", ...isotopes]，至少 1 个混合样本行，数值有限，无公式或 NA。单个水样仅使用过程误差。
 - tables.sources：首行 ["Source", "Mean<iso>", "SD<iso>", ..., "n"]，至少 2 个来源，SD > 0，n 为 2–1000000 整数。
 - tables.discrimination：首行 ["Source", "Mean<iso>", "SD<iso>", ...]，来源集合与 sources 一致，SD >= 0。
 - config：{ iterations, burn, thin, chains, seed }，其中 burn >= ceil(iterations / 2)，chains 为 2–4，每链至少保留 10 次抽样（正式分析建议每链 >= 1000 次）。

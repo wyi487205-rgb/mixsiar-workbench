@@ -98,7 +98,6 @@ export function validate(input) {
     for (let c = 0; c < headerWidth; c++) {
       if (table[0][c] !== cols[c]) add(sheet, 1, c + 1, `字段必须为 ${cols[c] ?? '（此处不应有额外列）'}；请核对同位素、大小写和顺序。`);
     }
-    if (sheet === 'mixture' && table.length < 3) add(sheet, 2, 1, '残差+过程误差基础模型至少需要2个独立混合样本。');
     if (sheet === 'sources' && table.length < 3) add(sheet, 2, 1, '至少需要2个不同来源。');
     const seen = new Set();
     labels[sheet] = [];

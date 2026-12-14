@@ -4,6 +4,23 @@ import * as model from '../shared/model.mjs';
 
 const { defaultConfig, example, headers, normalize, validate } = model;
 
+test('one mixture observation is valid, but empty tables and missing fields still fail', () => {
+  const input = structuredClone(example);
+  const mixture = input.tables.mixture;
+  mixture.splice(2);
+  assert.deepEqual(validate(input), []);
+  assert.deepEqual(normalize(input).tables.mixture, mixture);
+
+  mixture[1].pop();
+  assert.match(validate(input)[0].message, /d15N 为必填/);
+  mixture[0].pop();
+  assert.match(validate(input)[0].message, /字段必须为 d15N/);
+  for (const length of [1, 0]) {
+    mixture.length = length;
+    assert.match(validate(input)[0].message, /至少需要一行数据/);
+  }
+});
+
 test('validation identifies the config input behind each error', () => {
   for (const input of [null, false, [], { ...example, isotopes: [] }, { ...example, isotopes: ['d15N', 'd15N'] }]) {
     const [error] = validate(input);

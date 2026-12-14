@@ -100,7 +100,7 @@ Linux/macOS 可用 `RSCRIPT=/path/to/Rscript R_LIBS_USER=/path/to/library npm st
 
 | 表 | 必填字段 | 规则 |
 | --- | --- | --- |
-| 混合样本 | `Sample,d13C,d15N` | Sample唯一文本；每行独立混合样本，至少2行 |
+| 混合样本 | `Sample,d13C,d15N` | Sample唯一文本；每行独立混合样本，至少1行 |
 | 来源端元 | `Source,Meand13C,SDd13C,Meand15N,SDd15N,n` | 每来源1行；Mean为均值，SD为样本标准差且>0；n为实测样本量整数≥2；至少2来源 |
 | 分馏校正 | `Source,Meand13C,SDd13C,Meand15N,SDd15N` | 来源名称与来源端元完全匹配，每来源1行；SD≥0；Mean可为0或负数 |
 
@@ -111,7 +111,7 @@ Linux/macOS 可用 `RSCRIPT=/path/to/Rscript R_LIBS_USER=/path/to/library npm st
 ## 基础模型与解释边界
 
 - 所有混合样本共用一个全局来源比例，不含协变量、分组/随机效应或浓度依赖；输入来源为 `data_type="means"`。
-- `resid_err=TRUE, process_err=TRUE`；至少两个独立混合样本。若采样设计要求单样本、不同组别或其他误差结构，应另行建模。
+- 单个水样使用 `resid_err=FALSE, process_err=TRUE`，无法估计水样之间的额外波动。两个及以上独立水样使用 `resid_err=TRUE, process_err=TRUE`。若采样设计要求不同组别或其他误差结构，应另行建模。
 - 先验为各来源 `alpha=1` 的Dirichlet，代码显式传入，不从示例“已知比例”推导先验。
 - 默认每链6000迭代、预热3000、间隔3、3链、seed=20261116；即每链保留1000次。用于软件流程检查，不保证收敛。可增加迭代及预热，例如100000/50000/10/3。
 - R2jags实际预热至少为迭代数一半，前后端校验要求burn≥iterations/2，并记录 `effectiveBurn`。R端记录实际版本、RNG、参数、输入以及拟合对象；相同R/JAGS/包版本及输入和seed可重现本次流程，跨版本不承诺逐位相等。

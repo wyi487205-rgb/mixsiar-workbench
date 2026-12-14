@@ -57,8 +57,8 @@ function submit(request, input = example, key = 'sample-request-0001') {
   return request('/api/jobs', jsonRequest('POST', input, { 'Idempotency-Key': key }));
 }
 
-async function completedJob(request, id) {
-  const deadline = Date.now() + 3000;
+async function completedJob(request, id, timeout = 3000) {
+  const deadline = Date.now() + timeout;
   do {
     const response = await request(`/api/jobs/${id}`);
     assert.equal(response.status, 200);
@@ -180,6 +180,28 @@ test('submitting a job is idempotent, and its actual artifacts and log are avail
   const utf8Tail = '中'.repeat(21845);
   await writeFile(path, 'discarded\n开' + utf8Tail);
   assert.deepEqual(await (await request(`${route}/log`)).json(), { exists: true, text: utf8Tail, truncated: true, bytes: 65535 });
+});
+
+test('a single observation runs with process error only and reports the actual monitored parameters', {
+  skip: process.env.MIXSIAR_BROWSER_TESTS !== '1',
+}, async t => {
+  const { start } = await fixture(t, { executable: findRscriptCandidates()[0], environment: rEnvironment() });
+  const { request } = await start();
+  const input = structuredClone(example);
+  input.tables.mixture.splice(2);
+  const response = await submit(request, input);
+  assert.equal(response.status, 202);
+  const { id } = await response.json();
+  const job = await completedJob(request, id, 60000);
+  assert.equal(job.status, 'succeeded', job.error);
+  const model = await (await request(`/api/jobs/${id}/files/model.jags`)).text();
+  assert.match(model, /Process only/);
+  assert.doesNotMatch(model, /resid\.prop/);
+  const { parameters, diagnostics, convergence } = job.result;
+  assert.equal(parameters.error, 'process');
+  assert.equal(convergence.monitoredParameters, diagnostics.length);
+  assert.deepEqual(diagnostics.map(row => row.parameter).sort(),
+    ['deviance', 'loglik', 'p.global[1]', 'p.global[2]', 'p.global[3]']);
 });
 
 test('job logs retry transient errors and keep writing after a permanent error', { timeout: 5000 }, async t => {

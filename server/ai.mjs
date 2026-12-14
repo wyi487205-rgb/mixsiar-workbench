@@ -111,7 +111,7 @@ export async function handleMcpMessage(frame, request) {
       return reply({
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'mixsiar-workbench', version: '0.2.1' },
+        serverInfo: { name: 'mixsiar-workbench', version: '0.2.3' },
       });
     case 'ping':
       return reply({});

@@ -85,7 +85,7 @@ main <- function() {
   mixture <- read_table("mixture.csv", c("Sample", iso), "mixture")
   sources <- read_table("source.csv", c("Source", moments, "n"), "sources")
   discr <- read_table("discrimination.csv", c("Source", moments), "discrimination")
-  if (nrow(mixture) < 2L || nrow(mixture) > 2000L) fail("This residual/process model requires 2-2000 mixture observations.")
+  if (nrow(mixture) > 2000L) fail("Need 1-2000 mixture observations.")
   if (nrow(sources) < 2L || nrow(sources) > 20L) fail("Need 2-20 sources.")
   if (!setequal(sources$Source, discr$Source)) fail("Discrimination source names/count must match sources exactly.")
 
@@ -103,14 +103,16 @@ main <- function() {
   src <- MixSIAR::load_source_data("model_source.csv", source_factors = NULL, conc_dep = FALSE,
                                   data_type = "means", mix = mix)
   discrimination <- MixSIAR::load_discr_data("model_discrimination.csv", mix)
-  MixSIAR::write_JAGS_model("model.jags", resid_err = TRUE, process_err = TRUE, mix = mix, source = src)
+  residual <- nrow(mixture) > 1L
+  MixSIAR::write_JAGS_model("model.jags", resid_err = residual, process_err = TRUE, mix = mix, source = src)
   alpha <- rep(1, src$n.sources)
   run <- as.list(mcmc[c("chainLength", "burn", "thin", "chains")])
   run$calcDIC <- TRUE
   effective_burn <- max(run$burn, run$chainLength / 2)
   parameters <- list(isotopes = as.list(iso), seed = cfg$seed, mcmc = run,
                      effectiveBurn = effective_burn, adaptationIterations = 100,
-                     error = "residual_process", sourceDataType = "means", concentrationDependence = FALSE,
+                     error = if (residual) "residual_process" else "process",
+                     sourceDataType = "means", concentrationDependence = FALSE,
                      factors = list(), covariates = list(), prior = list(type = "Dirichlet", alpha = as.list(alpha)),
                      rng = "R set.seed / R2jags chain seeds / base::Wichmann-Hill", unit = "proportion (0-1)",
                      sourceOrder = as.list(mapping$source[match(src$source_names, mapping$internal)]))

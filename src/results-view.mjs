@@ -118,14 +118,14 @@ export function renderPosteriorForestSvg(summary = [], escapeHtml = (v) => Strin
       const mean = clamp01(row.mean);
       const median = clamp01(row.median);
 
-      const x0 = (q025 * 300 + 10).toFixed(2);
-      const w = Math.max(2, (q975 - q025) * 300).toFixed(2);
-      const xMean = (mean * 300 + 10).toFixed(2);
-      const xMed = (median * 300 + 10).toFixed(2);
+      const x0 = `${q025 * 100}%`;
+      const w = `${(q975 - q025) * 100}%`;
+      const xMean = `${mean * 100}%`;
+      const xMed = `${median * 100}%`;
 
       const gridLines = ticks
         .map((t) => {
-          const gx = (t * 300 + 10).toFixed(2);
+          const gx = `${t * 100}%`;
           return `<line x1="${gx}" y1="2" x2="${gx}" y2="26" stroke="#dedfe3" stroke-width="1" stroke-dasharray="2 2"/>`;
         })
         .join('');
@@ -138,7 +138,7 @@ export function renderPosteriorForestSvg(summary = [], escapeHtml = (v) => Strin
           <span class="forest-badge">${code} · ${paramName}</span>
         </div>
         <div class="forest-track">
-          <svg class="forest-svg" viewBox="0 0 320 28" role="img" aria-label="${escapeHtml(ariaDesc)}">
+          <svg class="forest-svg" role="img" aria-label="${escapeHtml(ariaDesc)}">
             ${gridLines}
             <rect x="${x0}" y="8" width="${w}" height="12" rx="3" fill="#cde5e0" stroke="#0f6258" stroke-width="1.5"/>
             <line x1="${xMean}" y1="4" x2="${xMean}" y2="24" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>

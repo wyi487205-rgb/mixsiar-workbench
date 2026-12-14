@@ -188,6 +188,9 @@ test('renderPosteriorForestSvg & renderDiagnosticsTable & renderResultOverviewHt
   const svgHtml = renderPosteriorForestSvg(job.result.summary, escapeHtml);
   assert.match(svgHtml, /S001 · p\.global\[1\]/);
   assert.match(svgHtml, /Src&lt;1&gt;/);
+  assert.match(svgHtml, /<rect x="30%"/);
+  assert.match(svgHtml, /<circle cx="48%" cy="14" r="3.5"/);
+  assert.match(svgHtml, /<line x1="50%" y1="5" x2="50%"/);
   assert.doesNotMatch(svgHtml, /<script>/);
 
   const diagHtml = renderDiagnosticsTable(job.result.diagnostics, job.result.summary, 'all', escapeHtml);
